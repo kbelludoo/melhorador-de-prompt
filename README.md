@@ -1,150 +1,74 @@
-# Uno com escada
+# Melhorador de Prompt — Protocolo Corretor Cego
 
-**Um Fiat Uno Mille EP 1996, com uma escada de alumínio no teto, para pilotar num circuito de corrida, direto no navegador.**
+**Um sistema completo em Nim 2.4.2 (`--mm:orc`, zero dependências externas) para transformar pedidos vagos em especificações verificáveis, auditar entregas às cegas e economizar tokens com arquitetura cache-first.**
 
-São três versões feitas a partir do mesmo pedido pelo Claude Fable 5.2, pelo Claude Opus 5.5 e pelo GPT-6.2 Astra. Cada versão é um único `index.html`. O código gera o carro, a pista, a mata e o céu, sem depender de assets externos, engine ou biblioteca 3D.
+---
 
-![O Uno azul com a escada no teto contornando uma curva, visto pela câmera de TV](.github/screenshots/fable-tv.jpg)
+## Por que este projeto existe
 
-O projeto nasceu num vídeo do canal [ViktorKav](https://www.youtube.com/@vkav) sobre como escrever um pedido para a IA. O material de apoio do vídeo está em [viktorkav.com.br/apoio/uno-com-escada](https://viktorkav.com.br/apoio/uno-com-escada/).
+Em testes controlados, o mesmo modelo de IA que gera **erros silenciosos** com um pedido vago entrega **0 defeitos graves** quando recebe um pedido estruturado com prioridades, restrições negativas (`P0`), orçamento numérico (`P1`), verificação de caixa-preta e crítico cego independente.
 
-## Jogar
+> **Conclusão experimental ($n = 12$ pares, 24 binários em Nim 2.4.2):**  
+> - **Pontuação objetiva (0–100):** `62,42` → **`98,08`** ($p = 0{,}000488$, Cohen's $d = 2{,}05$)  
+> - **Casos surpresa (*held-out* fora do prompt):** `72,92%` → **`100,00%`** ($p = 0{,}015625$)  
+> - **Defeitos graves (crítico cego):** `2,67` → **`0,00`** ($p = 0{,}000488$, **12/12 vitórias**)
 
-Pelo navegador, sem baixar nada:
+---
 
-- [Versão do Fable 5.2](https://viktorkav.com.br/apoio/uno-com-escada/fable/)
-- [Versão do Opus 5.5](https://viktorkav.com.br/apoio/uno-com-escada/opus/)
-- [Versão do GPT-6.2 Astra](https://viktorkav.com.br/apoio/uno-com-escada/astra/)
+## Como funciona o Protocolo (`v2`)
 
-Ou no seu computador:
+1. **Refine antes de codificar (máx. 1 pergunta):** converte pedidos vagos no template padrão ([PROTOCOLO-CEGO.md](protocolo/PROTOCOLO-CEGO.md)): `VISÃO`, `PRIORIDADES`, `RESTRIÇÕES (P0)`, `ALVO (P1)`, `ESCOPO`, `INTERFACES`, `VERIFICAÇÃO` (com testes independentes de diretório de trabalho), `PRONTO QUANDO`, `ENTREGAS`, `AMBIENTE` e `FIXO × VARIÁVEL`.
+2. **Gate 0 determinístico:** compilação, testes automatizados (`std/unittest`), códigos de saída e orçamento P1 rodam localmente **antes** de chamar qualquer crítico de IA.
+3. **Crítico cego isolado:** um revisor/subagente **novo** a cada rodada vê apenas evidências de caixa-preta (nunca código-fonte `src/` nem justificativas) e classifica defeitos em `grave`, `médio` e `menor` até zerar graves e médios.
+4. **Cache-First em 3 níveis ([CACHE-E-TOKENS.md](protocolo/CACHE-E-TOKENS.md)):**
+   - **Nível 0 (0 tokens):** Gate 0 (`exit=2`) + cache local de vereditos por hash (`--cache-db`, `exit=3` em `10,38 ms`).
+   - **Nível 1 (Executor):** integração opcional com `mbvm slice-budget` reduzindo o contexto de código em **-99,8%** (`101.353 B` → `220 B` em `7,81 ms`).
+   - **Nível 2 (Crítico Cego):** prefixo imutável `FIXO → VARIÁVEL` com truncamento UTF-8 seguro (`<= 4 KB`), mantendo **70,24%** em KV-cache entre rodadas (**-79,9%** / **-79,5%** de economia projetada no ciclo completo).
 
-1. Baixe [`fable/index.html`](fable/index.html), [`opus/index.html`](opus/index.html) ou [`astra/index.html`](astra/index.html).
-2. Abra o arquivo no **Chrome** ou no **Edge**, num computador.
-3. Espere o circuito carregar. No Fable e no Opus, aperte **Começar**. No Astra, acelere com `W`.
+---
 
-Não há nada para instalar, e a página funciona sem rede. Ela precisa de um navegador com **WebGPU**. O alvo do pedido foi um MacBook Pro M4 Max em 2560×1440; em máquina mais modesta, a taxa de quadros cai.
+## Ferramentas em Nim (`avaliador/`)
 
-## As três versões
+Todas compilam com `nim c --mm:orc -d:release` sem dependências externas:
 
-| | Fable 5.2 | Opus 5.5 | GPT-6.2 Astra |
-|---|---|---|---|
-| Circuito | Serra da Mata | Circuito da Serra | Serra do Lume |
-| Esforço | Alto | Alto | Ultra |
-| Tempo de trabalho | 7 h 12 min | 5 h | 6 h 49 min |
-| Rodadas do crítico visual | 8 | 11 | 19 |
-| Defeitos graves na última rodada | 4 | 5 | 0 |
-| Preço de API | US$ 347,64 | US$ 87,81 | US$ 371,02 |
-| Tamanho no fim do teste | 546 KB | 338 KB | 467 KB |
-| Tamanho da versão jogável | 603 KB | 341 KB | 467 KB |
-
-| Fable 5.2 | Opus 5.5 | GPT-6.2 Astra |
-|---|---|---|
-| ![Reta de largada na versão do Fable](.github/screenshots/fable-largada.jpg) | ![Pórtico de largada na versão do Opus](.github/screenshots/opus-largada.jpg) | ![Uno azul na frente dos boxes da Serra do Lume](.github/screenshots/astra-largada.jpg) |
-| ![Curva na versão do Fable](.github/screenshots/fable-curva.jpg) | ![Curva na versão do Opus](.github/screenshots/opus-curva.jpg) | ![Uno contornando uma curva na Serra do Lume](.github/screenshots/astra-curva.jpg) |
-
-Cada modelo teve seu próprio crítico visual. O pedido original dava a tarefa por pronta quando restassem, no máximo, defeitos menores. O Opus encerrou por conta própria na rodada 11, avisando que a tarefa ainda não estava pronta. O Fable foi interrompido na rodada 8. O Astra foi encerrado por decisão do Victor após a rodada 19, com zero defeitos graves e três médios. [Veja o processo do Astra e as medições.](astra/PROCESSO.md)
-
-## Controles
-
-### Fable e Opus
-
-A lista também aparece na tela de início dos dois jogos.
-
-| | Teclado | Controle |
-|---|---|---|
-| Acelerar | `W` ou `↑` | Gatilho direito |
-| Frear e dar ré | `S` ou `↓` | Gatilho esquerdo |
-| Fazer curvas | `A` `D` ou `←` `→` | Analógico esquerdo |
-| Freio de mão | `Espaço` | `A` |
-| Trocar a câmera | `C` | `Y` |
-| Olhar para trás | Segurar `V` | Segurar `RB` |
-| Devolver o carro à pista | `R` | `X` |
-| Pausar e abrir o menu | `Esc` | `Start` |
-
-| Ferramenta | Tecla |
+| Ferramenta | O que faz |
 |---|---|
-| Ligar e desligar o som | `M` |
-| Estatísticas de desempenho | `H` |
-| Benchmark: a volta roteirizada de 60 s, com média e máximo no fim | `B` |
-| Assistir à volta roteirizada | `F` |
-| Poses fixas de câmera | `1` a `6` |
+| [`avaliar_prompt.nim`](avaliador/avaliar_prompt.nim) | Avaliador estático de prompts (0–100 pts), caça a termos vagos, regra anti-inchaço (`> 12 KB`) e higiene de cache |
+| [`testar_avaliador.nim`](avaliador/testar_avaliador.nim) | Suíte de regressão nos 5 casos vagos vs refinados + `pedidos/01-circuito.txt` (**11/11 OK**) |
+| [`montar_pacote_cego.nim`](avaliador/montar_pacote_cego.nim) | Monta pacotes `FIXO → VARIÁVEL` com normalização CRLF/LF, truncamento UTF-8 seguro, `--gate` e `--cache-db` |
+| [`testar_cache.nim`](avaliador/testar_cache.nim) | Suíte de testes de invariância de prefixo, Gate 0, Nível 0, UTF-8 e `mbvm.exe` (**9/9 OK**) |
+| [`medir_cache.nim`](avaliador/medir_cache.nim) e [`medir_mbvm_cache.nim`](avaliador/medir_mbvm_cache.nim) | Benchmarks de economia de tokens e integração com `mbvm-db` |
+| [`harness_cientifico.nim`](avaliador/harness_cientifico.nim) e [`estatistica.nim`](avaliador/estatistica.nim) | Harness duplo-cego e análise estatística exata (teste de sinais, Wilcoxon exato, IC 95%, Cohen's $d$) |
 
-O câmbio é automático, e a volta conta quando o carro cruza a linha de largada. O som começa depois do primeiro clique.
+### Como compilar e rodar
 
-### GPT-6.2 Astra
+```powershell
+nim c --mm:orc -d:release -o:avaliador/avaliar_prompt.exe avaliador/avaliar_prompt.nim
+nim c --mm:orc -d:release -o:avaliador/testar_avaliador.exe avaliador/testar_avaliador.nim
+.\avaliador\testar_avaliador.exe
 
-O jogo abre direto na pista. Use `W` para acelerar, `S` para frear e dar ré, `A` e `D` para fazer curvas e `Espaço` para o freio de mão. `C` alterna entre três câmeras, `R` reposiciona o carro e `H` abre os controles.
-
-## Como foi feito
-
-A pasta [`pedidos`](pedidos) tem o texto que a IA recebeu, sem cortes:
-
-| Arquivo | O que é |
-|---|---|
-| [`01-circuito.txt`](pedidos/01-circuito.txt) | O pedido do jogo. Prioridades em ordem, restrições, máquina-alvo, cena, três verificações (crítico visual, desempenho e controles) e o critério de pronto. Os três modelos receberam o mesmo texto. |
-| [`02-som-e-menu.txt`](pedidos/02-som-e-menu.txt) | O pedido seguinte: controle, painel, tela de início, menu, benchmark e som sintetizado. Foi passado ao Fable 5.2 nos dois jogos, depois do teste. |
-| [`03-ajustes.txt`](pedidos/03-ajustes.txt) | Três ajustes finais de texto e de volume. |
-
-O crítico visual do primeiro pedido é um subagente novo a cada rodada, que vê só as imagens do jogo e as referências, nunca o código. As fotos do carro e as capturas usadas como referência de imagem não fazem parte deste repositório.
-
-O molde do pedido vem do [Abyssal Garden](https://github.com/Noniv/abyssal-garden), do Noniv: um oceano 3D de 97 KB, feito do mesmo jeito.
-
-## Mexer no código
-
-O código legível de cada versão está na pasta `source` dela. Para montar o `index.html` de novo, use Node.js 18 ou mais novo para o Fable e o Opus, ou Python 3 para o Astra. Os scripts dispensam pacotes adicionais.
-
-```bash
-node fable/source/build.mjs
-node opus/source/build.mjs
-python3 astra/source/build.py
+nim c --mm:orc -d:release -o:avaliador/montar_pacote_cego.exe avaliador/montar_pacote_cego.nim
+nim c --mm:orc -d:release -o:avaliador/testar_cache.exe avaliador/testar_cache.nim
+.\avaliador\testar_cache.exe
 ```
 
-Cada comando reescreve o `index.html` da versão.
+---
 
-**Versão do Fable** ([`fable/source`](fable/source)): os arquivos de `js/` entram na página na ordem do nome.
+## Estrutura do Repositório
 
-| Arquivo | O que tem dentro |
-|---|---|
-| `js/10_track.js` | O circuito: traçado, elevação e zonas. **Um bom lugar para começar.** |
-| `js/30_car_*.js` | O Uno: a forma da carroceria, a pintura, as peças, o rack e a escada |
-| `js/31_world.js`, `js/32_props.js` | Terreno, pista, guard-rails, arquibancada, boxes e pórtico |
-| `js/33_veg_*.js` | A mata: árvores, grama e os impostores de longe |
-| `js/40_vehicle.js` | A física do carro |
-| `js/45_game.js` | Entrada, câmeras e a volta roteirizada |
-| `js/50_som.js` | O som, sintetizado na hora |
-| `js/51_painel.js`, `js/52_ui.js` | Painel, tela de início, menu e benchmark |
-| `wgsl/` | Os shaders: materiais, céu, sombras, pós-processamento |
+- [`protocolo/`](protocolo/): especificação canônica ([`PROTOCOLO-CEGO.md`](protocolo/PROTOCOLO-CEGO.md)), tese ([`O-PROMPT-VALE-MAIS.md`](protocolo/O-PROMPT-VALE-MAIS.md)), guia de cache ([`CACHE-E-TOKENS.md`](protocolo/CACHE-E-TOKENS.md)) e regra pronta para Cursor ([`cursor-user-rules.txt`](protocolo/cursor-user-rules.txt)).
+- [`casos/`](casos/): suíte fixa de benchmark com 5 casos (`01-csv-resumo`, `02-log-alerta`, `03-buscar-duplicados`, `04-api-tarefas`, `05-pagina-status`), cada um com `pedido-vago.txt` e `pedido-refinado.md` (`100/100`).
+- [`biblioteca/`](biblioteca/): molde reutilizável ([`MODELO.md`](biblioteca/MODELO.md)) e estudo de caso [`uno-com-escada`](biblioteca/uno-com-escada/README.md).
+- [`AGENTS.md`](AGENTS.md), [`GEMINI.md`](GEMINI.md) e [`.cursor/rules/protocolo-cego.mdc`](.cursor/rules/protocolo-cego.mdc): regras ativas para Antigravity, OpenCode e Cursor.
 
-**Versão do Opus** ([`opus/source`](opus/source)):
+---
 
-| Arquivo | O que tem dentro |
-|---|---|
-| `js/track.js` | O circuito. **Um bom lugar para começar.** |
-| `js/car_model.js`, `js/cargfx.js` | O Uno e as malhas dele na GPU |
-| `js/world.js`, `js/terrain.js`, `js/vegetation.js` | Pista, terreno e mata |
-| `js/physics.js` | A física do carro |
-| `js/game.js` | Carga, laço principal, entrada e câmeras |
-| `js/som.js` | O som, sintetizado na hora |
-| `js/painel.js` | O painel do jogo |
-| `js/renderer.js`, `shaders/` | O renderizador e os shaders |
+## Origem e Estudo de Caso (`uno-com-escada`)
 
-**Versão do Astra** ([`astra/source`](astra/source))
+O molde original deste protocolo nasceu do experimento [Uno com escada](https://github.com/viktorkav/uno-com-escada) (ViktorKav), no qual o mesmo pedido em [`pedidos/`](pedidos/) foi entregue a três modelos (Fable 5.2, Opus 5.5 e GPT-6.2 Astra) e também implementado em Nim ([`nim/`](nim/)). As pastas [`fable/`](fable/), [`opus/`](opus/), [`astra/`](astra/) e [`nim/`](nim/) foram preservadas intactas como referência histórica do estudo de caso.
 
-| Arquivo | O que tem dentro |
-|---|---|
-| `world.js`, `pavement.js` | Traçado, cenário e superfície da pista |
-| `car.js`, `drive.js` | Geometria do Uno e física da pilotagem |
-| `render.js`, `ambient.js` | Renderização WebGPU e iluminação |
-| `main.js`, `hud.js` | Controles, câmeras, volta de teste e painel |
+---
 
 ## Licença
 
-[PolyForm Noncommercial 1.0.0](LICENSE.md): livre para usar, estudar, mudar e compartilhar sem fim comercial.
-
-## Protocolo e biblioteca de pedidos
-
-- [Protocolo Corretor Cego](protocolo/PROTOCOLO-CEGO.md): padrão para refinar pedidos antes de codificar e validar entregas às cegas.
-- [O prompt vale mais que a IA?](protocolo/O-PROMPT-VALE-MAIS.md): comparação dos resultados de Fable 5.2, Opus 5.5 e GPT-6.2 Astra a partir do mesmo pedido.
-- [Cache de Prompt e Economia de Tokens](protocolo/CACHE-E-TOKENS.md): arquitetura `FIXO → VARIÁVEL`, Gate 0 determinístico e medição de economia em Nim.
-- [Biblioteca de pedidos](biblioteca/): molde e estudo de caso reutilizável em [uno-com-escada](biblioteca/uno-com-escada/README.md).
-- [Suíte de benchmark (`casos/`)](casos/) e [avaliador em Nim (`avaliador/`)](avaliador/): casos de teste estáticos e harness A/B para medir evolução do protocolo.
+Consulte [`LICENSE.md`](LICENSE.md).
