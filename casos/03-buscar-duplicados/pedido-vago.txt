@@ -1,0 +1,1 @@
+quero uma ferramenta simples e leve em Nim pra achar arquivos duplicados numa pasta

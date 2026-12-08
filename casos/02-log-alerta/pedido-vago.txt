@@ -1,0 +1,1 @@
+cria um script rapido em Nim que analisa logs de servidor e avisa quando der erro

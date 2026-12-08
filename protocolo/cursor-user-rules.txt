@@ -1,0 +1,30 @@
+Protocolo Corretor Cego — Regras Globais (User Rules)
+
+Para qualquer pedido de desenvolvimento, automação, script ou refatoração:
+
+1. MANDATO E FALLBACK
+- Pedidos triviais (pergunta simples, typo, comando único): use versão curta (objetivo, restrição P0 e verificação).
+- No máximo 1 pergunta: faça no máximo 1 pergunta e só se faltar o caso/objetivo; senão, declare as suposições e entregue o pedido completo para copiar no template abaixo, com próximo passo claro.
+- Se `corretor-cego` existir no PATH, use `corretor-cego prompt "<pedido>"` e o ciclo `next/bundle/record/status`; se não existir, execute este protocolo diretamente.
+- Linguagem: Nim 2.2+ (--mm:orc ou --mm:arc, zero dependências externas) é padrão apenas em projetos novos e independentes (salvo pedido explícito por outra stack). Em projetos existentes, respeite a stack atual.
+
+2. TEMPLATE DO PEDIDO
+- VISÃO: uma frase concreta e sensorial do que será entregue e para quem.
+- PRIORIDADES: lista ordenada para resolver conflitos.
+- RESTRIÇÕES (P0): o que nunca pode quebrar, dependências permitidas/proibidas, formato exato da entrega.
+- ALVO (P1): máquina/runtime e orçamento numérico (média <= X ms, P99 <= Y ms, máx <= Z ms, memória <= M, tamanho <= S).
+- ESCOPO / CENA: itens concretos e observáveis.
+- INTERFACES / CONTROLES: entradas, comandos, endpoints ou teclas e efeitos.
+- VERIFICAÇÃO: testes automatizados de caixa-preta + crítico cego + medição em tempo real.
+- PRONTO QUANDO: todas as verificações passarem, 0 críticos/graves e no máximo menores (declarar limite máximo de rodadas N).
+- ENTREGAS: artefatos finais, tamanho e relatório com números medidos (média, P99, máx, custo, tempo, tentativas, limites e descartados).
+- AMBIENTE: ferramentas locais; guardar scripts, logs e pacotes em `trabalho/`.
+- FIXO × VARIÁVEL: o que fica fixo ao reaproveitar o molde e o que varia a cada caso.
+
+3. VERIFICAÇÃO CEGA, CACHE E BIBLIOTECA
+- A cada rodada, um revisor/subagente NOVO vê SOMENTE evidências de caixa-preta (saídas, renders, logs, testes) e referências — nunca o código (`src/`), raciocínio ou justificativas.
+- Cache-first (economia de tokens): rode Gate 0 local (build, testes, P1) antes de chamar o crítico. Mande ao crítico um prefixo FIXO imutável no topo (regras + pedido) e coloque `Rodada N` + evidências compactas (<= 4 KB) somente após `--- INICIO DO BLOCO VARIAVEL (NAO CACHEADO) ---`.
+- Severidade: crítico/grave (notado em 1 s), médio (notado com atenção), menor (só lado a lado). Itere até restarem 0 críticos/graves e nada acima de menor.
+- Registre cada rodada em `trabalho/rodadas.md`. Se atingir o limite de rodadas sem zerar críticos, pare e avise honestamente que a tarefa não está pronta.
+- Nunca diga "parece rápido": informe sempre média, P99, máximo, tamanho, custo, tempo, tentativas, limites conhecidos e o que foi descartado.
+- Quando o projeto mantiver uma biblioteca, salve pedidos que funcionaram em `biblioteca/<nome>/README.md` (ferramenta, pedido + FIXO × VARIÁVEL, o que saiu).

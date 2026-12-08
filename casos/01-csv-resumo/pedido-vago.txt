@@ -1,0 +1,1 @@
+faz um programa em Nim que le um csv de vendas e mostra um resumo

@@ -1,0 +1,289 @@
+import std/[os, strutils, sha1, json, strformat, parseopt, math]
+
+const
+  Delimiter = "--- INICIO DO BLOCO VARIAVEL (NAO CACHEADO) ---"
+  Bloco1Fixo = """# Auditoria Cega Independente (Bloco 1 - Fixo e Cacheavel)
+
+Voce e um critico tecnico independente e cego. Avalie a entrega abaixo comparando exclusivamente os resultados observados no bloco variavel contra a especificacao fixa do projeto no Bloco 2.
+
+## Regras Estritas de Isolamento e Contrato
+1. Avalie APENAS as evidencias apresentadas apos o delimitador de bloco variavel. Nunca presuma detalhes de implementacao interna nao observados.
+2. Classifique cada defeito encontrado em ordem de prioridade usando exatamente esta escala:
+   - **grave**: qualquer pessoa nota em 1 segundo que viola um contrato P0, corrompe calculos, falha em casos de borda/erro, trava ou nao cumpre a visao principal.
+   - **medio**: falha de robustez, falta de testes automatizados, latencia/tamanho fora do orcamento P1 ou inconsistencia perceptivel com atencao.
+   - **menor**: detalhe cosmetico, grafia, formatacao ou polimento lateral.
+3. Checklist obrigatorio de auditoria:
+   - Aderencia a todas as restricoes P0 (linguagem, zero dependencias externas, seguranca contra stack trace/panic).
+   - Cumprimento dos contratos de interface (CLI, flags, ajuda, formato de saida, codigos de saida 0 e 1).
+   - Comportamento em casos normais, casos de borda e entradas invalidas/vazias.
+   - Metricas reais dentro do orcamento P1 (media, P99, maximo e tamanho final).
+4. Formato obrigatorio da resposta:
+   - Contagem objetiva: `graves=X | medios=Y | menores=Z`
+   - Lista priorizada de defeitos concretos com evidencia associada (ou `nenhum` se zerado).
+   - Veredito binario: `APROVADA (0 graves, nada acima de menor)` ou `REPROVADA`."""
+
+proc stripBom(s: string): string =
+  if s.startsWith("\xEF\xBB\xBF"):
+    return s[3 .. ^1]
+  return s
+
+proc normEol(s: string): string =
+  s.replace("\r\n", "\n").replace("\r", "\n")
+
+proc truncateEvidence(s: string, maxBytes: int): string =
+  if maxBytes <= 0 or s.len <= maxBytes:
+    return s
+  const marker = "\n... [evidencia truncada para preservar orcamento de tokens]"
+  var keep = max(0, maxBytes - marker.len)
+  # Recua se cair no meio de um byte de continuacao UTF-8 (10xxxxxx)
+  while keep > 0 and (ord(s[keep]) and 0xC0) == 0x80:
+    dec keep
+  return s[0 ..< keep] & marker
+
+proc commonPrefixLen(a, b: string): int =
+  let lim = min(a.len, b.len)
+  while result < lim and a[result] == b[result]:
+    inc result
+
+proc estimateTokens(bytesLen: int): int =
+  int(ceil(float(bytesLen) / 4.0))
+
+proc printHelp() =
+  echo """Uso:
+  montar_pacote_cego --pedido <arquivo> --evidencia <arquivo> --rodada <N> [opcoes]
+
+Opcoes:
+  --pedido <arquivo>       Especificacao fixa do pedido (Bloco 2 cacheavel)
+  --evidencia <arquivo>    Evidencias variaveis da rodada (Bloco 3 nao cacheavel)
+  --rodada <N>             Numero inteiro da rodada (>= 1)
+  --gate <pass|fail>       Resultado do Gate 0 deterministico (padrao: pass)
+  --out <arquivo>          Caminho para gravar o pacote montado
+  --prev <arquivo>         Pacote da rodada anterior para medir prefixo comum byte a byte
+  --max-evidencia <bytes>  Limite de bytes para a evidencia (padrao: 4096)
+  --cache-db <arquivo>     Banco JSONL local de vereditos auditados (Nivel 0, 0 tokens)
+  --record-veredito <txt>  Registra veredito no --cache-db para a chave atual e sai (exit 0)
+  --json-stats             Imprime metricas de cache e tokens em JSON no stdout
+  -h, --help               Exibe esta ajuda e sai com codigo 0"""
+
+when isMainModule:
+  var pedidoPath = ""
+  var evidenciaPath = ""
+  var outPath = ""
+  var prevPath = ""
+  var rodada = 0
+  var gate = "pass"
+  var maxEvid = 4096
+  var jsonStats = false
+  var cacheDbPath = ""
+  var recordVeredito = ""
+  var hasRecordVeredito = false
+
+  try:
+    var p = initOptParser()
+    while true:
+      p.next()
+      case p.kind
+      of cmdEnd: break
+      of cmdShortOption, cmdLongOption:
+        case p.key
+        of "h", "help":
+          printHelp()
+          quit(0)
+        of "pedido":
+          if p.val.len > 0: pedidoPath = p.val
+          else:
+            p.next()
+            if p.kind == cmdArgument: pedidoPath = p.key
+            else: raise newException(ValueError, "Faltou valor para --pedido")
+        of "evidencia":
+          if p.val.len > 0: evidenciaPath = p.val
+          else:
+            p.next()
+            if p.kind == cmdArgument: evidenciaPath = p.key
+            else: raise newException(ValueError, "Faltou valor para --evidencia")
+        of "rodada":
+          var v = p.val
+          if v.len == 0:
+            p.next()
+            if p.kind == cmdArgument: v = p.key
+            else: raise newException(ValueError, "Faltou valor para --rodada")
+          rodada = parseInt(v)
+        of "gate":
+          if p.val.len > 0: gate = p.val.toLowerAscii()
+          else:
+            p.next()
+            if p.kind == cmdArgument: gate = p.key.toLowerAscii()
+            else: raise newException(ValueError, "Faltou valor para --gate")
+        of "out":
+          if p.val.len > 0: outPath = p.val
+          else:
+            p.next()
+            if p.kind == cmdArgument: outPath = p.key
+            else: raise newException(ValueError, "Faltou valor para --out")
+        of "prev":
+          if p.val.len > 0: prevPath = p.val
+          else:
+            p.next()
+            if p.kind == cmdArgument: prevPath = p.key
+            else: raise newException(ValueError, "Faltou valor para --prev")
+        of "max-evidencia":
+          var v = p.val
+          if v.len == 0:
+            p.next()
+            if p.kind == cmdArgument: v = p.key
+            else: raise newException(ValueError, "Faltou valor para --max-evidencia")
+          maxEvid = parseInt(v)
+        of "cache-db":
+          if p.val.len > 0: cacheDbPath = p.val
+          else:
+            p.next()
+            if p.kind == cmdArgument: cacheDbPath = p.key
+            else: raise newException(ValueError, "Faltou valor para --cache-db")
+        of "record-veredito":
+          hasRecordVeredito = true
+          if p.val.len > 0: recordVeredito = p.val
+          else:
+            p.next()
+            if p.kind == cmdArgument: recordVeredito = p.key
+            else: raise newException(ValueError, "Faltou valor para --record-veredito")
+        of "json-stats":
+          jsonStats = true
+        else:
+          raise newException(ValueError, "Opcao desconhecida: " & p.key)
+      of cmdArgument:
+        raise newException(ValueError, "Argumento posicional inesperado: " & p.key)
+
+    if gate notin ["pass", "fail"]:
+      raise newException(ValueError, "--gate deve ser 'pass' ou 'fail'")
+
+    if gate == "fail":
+      stderr.writeLine("GATE_FAIL: corrija falhas deterministicas antes de acionar o critico cego.")
+      quit(2)
+
+    if pedidoPath.len == 0 or not fileExists(pedidoPath):
+      raise newException(ValueError, "Arquivo --pedido nao encontrado: " & pedidoPath)
+    if evidenciaPath.len == 0 or not fileExists(evidenciaPath):
+      raise newException(ValueError, "Arquivo --evidencia nao encontrado: " & evidenciaPath)
+    if rodada < 1:
+      raise newException(ValueError, "--rodada deve ser um inteiro >= 1")
+    if maxEvid < 128:
+      raise newException(ValueError, "--max-evidencia deve ser >= 128")
+
+    let pedidoNorm = normEol(stripBom(readFile(pedidoPath))).strip(leading = false, trailing = true)
+    let evidRaw = normEol(stripBom(readFile(evidenciaPath))).strip(leading = false, trailing = true)
+    let evidComp = truncateEvidence(evidRaw, maxEvid)
+
+    let bloco2 = "## Especificacao Fixa do Projeto (Bloco 2 - Cacheavel)\n\n" & pedidoNorm
+    let prefix = normEol(Bloco1Fixo) & "\n\n" & bloco2 & "\n\n" & Delimiter & "\n"
+    let fullDoc = prefix & &"Rodada: {rodada}\n\n" & evidComp & "\n"
+
+    let prefixBytes = prefix.len
+    let prefixSha1 = toLowerAscii($secureHash(prefix))
+    let evidSha1 = toLowerAscii($secureHash(evidComp))
+    let auditKey = toLowerAscii($secureHash(prefixSha1 & ":" & evidSha1))
+    let prefixTokensEst = estimateTokens(prefixBytes)
+    let cacheEligible = prefixTokensEst >= 1024
+    let totalBytes = fullDoc.len
+    let totalTokensEst = estimateTokens(totalBytes)
+
+    if hasRecordVeredito:
+      if cacheDbPath.len == 0:
+        raise newException(ValueError, "--record-veredito exige --cache-db <arquivo.jsonl>")
+      if parentDir(cacheDbPath).len > 0:
+        createDir(parentDir(cacheDbPath))
+      var alreadyExists = false
+      if fileExists(cacheDbPath):
+        for line in readFile(cacheDbPath).splitLines():
+          let t = line.strip()
+          if t.len == 0: continue
+          try:
+            let j = parseJson(t)
+            if j{"key"}.getStr() == auditKey:
+              alreadyExists = true
+              break
+          except CatchableError:
+            discard
+      if not alreadyExists:
+        let entry = $(%*{
+          "key": auditKey,
+          "prefix_sha1": prefixSha1,
+          "veredito": recordVeredito
+        })
+        let f = open(cacheDbPath, fmAppend)
+        f.writeLine(entry)
+        f.close()
+      if jsonStats:
+        echo $(%*{"recorded": not alreadyExists, "audit_key": auditKey, "prefix_sha1": prefixSha1})
+      else:
+        echo &"CACHE_LOCAL_RECORDED: key={auditKey}"
+      quit(0)
+
+    if cacheDbPath.len > 0 and fileExists(cacheDbPath):
+      var foundHit = false
+      var savedVeredito = ""
+      for line in readFile(cacheDbPath).splitLines():
+        let t = line.strip()
+        if t.len == 0: continue
+        try:
+          let j = parseJson(t)
+          if j{"key"}.getStr() == auditKey:
+            foundHit = true
+            savedVeredito = j{"veredito"}.getStr()
+            break
+        except CatchableError:
+          discard
+      if foundHit:
+        if jsonStats:
+          echo $(%*{
+            "prefix_bytes": prefixBytes,
+            "prefix_sha1": prefixSha1,
+            "prefix_tokens_est": prefixTokensEst,
+            "cache_eligible": cacheEligible,
+            "total_bytes": totalBytes,
+            "total_tokens_est": totalTokensEst,
+            "common_prefix_bytes": prefixBytes,
+            "cache_hit_pct": 100.0,
+            "audit_key": auditKey,
+            "local_cache_hit": true,
+            "veredito_cache": savedVeredito
+          })
+        else:
+          echo "CACHE_LOCAL_HIT: " & savedVeredito
+        quit(3)
+
+    if outPath.len > 0:
+      if parentDir(outPath).len > 0:
+        createDir(parentDir(outPath))
+      writeFile(outPath, fullDoc)
+
+    var commonPrefixBytes = 0
+    var cacheHitPct = 0.0
+    if prevPath.len > 0:
+      if not fileExists(prevPath):
+        raise newException(ValueError, "Arquivo --prev nao encontrado: " & prevPath)
+      let prevDoc = readFile(prevPath)
+      commonPrefixBytes = commonPrefixLen(prevDoc, fullDoc)
+      if totalBytes > 0:
+        cacheHitPct = 100.0 * float(commonPrefixBytes) / float(totalBytes)
+
+    if jsonStats:
+      let j = %*{
+        "prefix_bytes": prefixBytes,
+        "prefix_sha1": prefixSha1,
+        "prefix_tokens_est": prefixTokensEst,
+        "cache_eligible": cacheEligible,
+        "total_bytes": totalBytes,
+        "total_tokens_est": totalTokensEst,
+        "common_prefix_bytes": commonPrefixBytes,
+        "cache_hit_pct": round(cacheHitPct * 100.0) / 100.0,
+        "audit_key": auditKey,
+        "local_cache_hit": false
+      }
+      echo $j
+    elif outPath.len == 0:
+      echo fullDoc
+    else:
+      echo &"Pacote cego gerado: {outPath} | prefix_bytes={prefixBytes} (~{prefixTokensEst} tokens, cache_eligible={cacheEligible}) | total_bytes={totalBytes}"
+  except CatchableError as e:
+    stderr.writeLine("Erro: " & e.msg)
+    quit(1)

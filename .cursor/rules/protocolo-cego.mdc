@@ -1,0 +1,68 @@
+---
+description: Protocolo Cego
+alwaysApply: true
+---
+
+# Protocolo Corretor Cego
+
+Regra padrão para pedidos de desenvolvimento, automação, script ou refatoração neste projeto.
+
+## 1. Mandato
+- **Pedidos triviais** (pergunta simples, correção de typo, comando único): pule o template completo e declare apenas objetivo, restrição P0 e como verificar.
+- **No máximo 1 pergunta**: faça no máximo 1 pergunta, e só se faltar o caso/objetivo; senão, assuma escolhas razoáveis, declare as suposições e já entregue o pedido refinado.
+- **Refinamento termina quando**: o usuário tem o pedido completo no template abaixo (pronto para copiar) e sabe qual é o próximo passo.
+- **CLI com fallback**: se `corretor-cego` existir no `PATH`, use `corretor-cego prompt "<pedido>"` e o ciclo `next/bundle/record/status`; se não existir, execute este protocolo diretamente.
+- **Linguagem**: **Nim 2.2+** (`--mm:orc` ou `--mm:arc`, zero dependências externas) é padrão apenas em projetos novos e independentes (salvo pedido explícito por outra stack). Em projetos existentes, respeite a stack atual.
+
+## 2. Template do Pedido
+```markdown
+[VISÃO] Uma frase concreta e sensorial do que será entregue e para quem.
+
+PRIORIDADES (nesta ordem, quando entrarem em conflito)
+1. <requisito mais importante>
+2. <segundo requisito>
+3. <desempenho / robustez>
+4. <tamanho / ergonomia>
+
+RESTRIÇÕES (P0 — contratos inegociáveis)
+- <o que nunca pode quebrar; determinismo e segurança>
+- <dependências proibidas ou permitidas>
+- <formato exato da entrega; sem alterar código fora do escopo>
+
+ALVO (P1 — máquina e métricas numéricas)
+- Ambiente/máquina-alvo: <SO, hardware/runtime, resolução/concorrência>
+- Orçamento: média <= X ms | P99 <= Y ms | máx <= Z ms | memória <= M | tamanho <= S
+
+ESCOPO / CENA
+- <itens concretos, observáveis e testáveis do produto>
+
+INTERFACES / CONTROLES
+- <entradas, comandos, endpoints, teclas ou argumentos e seus efeitos>
+
+VERIFICAÇÃO
+- Caixa-preta: <testes automatizados que exercitam cada entrada e conferem saída/efeito>
+- Crítico cego: subagente/revisor NOVO a cada rodada vendo SÓ evidências e referências.
+- Desempenho: medição em tempo real informando média, P99, máximo e tamanho final.
+
+PRONTO QUANDO
+- Todas as verificações passarem, 0 defeitos críticos/graves e no máximo defeitos menores.
+- Limite máximo de rodadas: <N> (se atingir o limite, parar e avisar que não está pronta).
+
+ENTREGAS
+- <artefatos finais, tamanho em bytes/KB e relatório com média, P99, máximo, custo, tempo, tentativas/rodadas, limites conhecidos e o que foi descartado>
+
+AMBIENTE
+- <ferramentas locais disponíveis>; guardar scripts, logs e pacotes de revisão em `trabalho/`.
+
+FIXO × VARIÁVEL (para reaproveitar o pedido como molde)
+- Fixo: <estrutura, prioridades, método de verificação cega e critério de parada>
+- Variável: <objeto/produto, referências, máquina-alvo e metas numéricas>
+```
+
+## 3. Verificação Cega, Cache e Biblioteca
+- **Isolamento**: a cada rodada, crie um revisor/subagente **novo** vendo **somente** evidências de caixa-preta (saídas, renders, logs, capturas, testes) e referências — nunca o código (`src/`), raciocínio nem justificativas.
+- **Cache-first (economia de tokens)**: valide Gate 0 localmente (build, testes, P1) antes de chamar o crítico. Envie ao crítico com **prefixo `FIXO → VARIÁVEL`** idêntico byte a byte no topo (regras + pedido fixo) e coloque `Rodada N` + evidências compactas (<= 4 KB) somente após `--- INICIO DO BLOCO VARIAVEL (NAO CACHEADO) ---`. Não edite regras/MCPs durante a sessão.
+- **Severidade**: **crítico/grave** (notado em 1 s que viola contrato P0 ou a visão), **médio** (notado com atenção), **menor** (só lado a lado). Itere até restarem **0 críticos/graves** e nada acima de **menor**.
+- **Registro e parada**: anote cada rodada em `trabalho/rodadas.md` (`Rodada N | Defeitos | Correções | Severidade restante`). Declare o limite máximo de rodadas no início; se atingido sem zerar críticos, pare e informe honestamente que a tarefa não está pronta.
+- **Medição real e limites**: nunca use "parece rápido"; informe **média**, **P99**, **máximo**, **tamanho final**, **custo**, **tempo**, **tentativas/rodadas**, **limites conhecidos** e **o que foi descartado**.
+- **Biblioteca**: salve cada pedido bem-sucedido em `biblioteca/<nome>/README.md` com 3 partes (ferramenta, pedido inteiro + `FIXO × VARIÁVEL`, o que saiu).
