@@ -4,7 +4,9 @@ proc estTokens(bytesLen: int): int =
   int(ceil(float(bytesLen) / 4.0))
 
 when isMainModule:
-  var mbvmExe = r"D:\projetos\mbvm-db\mbvm.exe"
+  var mbvmExe = getEnv("MBVM_EXE", findExe("mbvm"))
+  if mbvmExe.len == 0:
+    mbvmExe = r"D:\projetos\mbvm-db\mbvm.exe"
   var p = initOptParser()
   while true:
     p.next()

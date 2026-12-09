@@ -1,4 +1,4 @@
-import std/[os, osproc, monotimes, times, strutils, algorithm, strformat, math, streams]
+import std/[os, osproc, monotimes, times, strutils, algorithm, strformat, math, streams, random]
 
 type
   ExecResult = object
@@ -370,9 +370,16 @@ when isMainModule:
   let sCom = evalSubmission("com", comDir, normalCsv, bordasCsv, vazioCsv, missingCsv, benchCsv, tempRoot)
   let sSem = evalSubmission("sem", semDir, normalCsv, bordasCsv, vazioCsv, missingCsv, benchCsv, tempRoot)
 
-  writeFile(evidDir / "Entrega_X.md", formatEvidenceMd("Entrega_X", sCom))
-  writeFile(evidDir / "Entrega_Y.md", formatEvidenceMd("Entrega_Y", sSem))
-  writeFile(abRoot / "chave.txt", "Entrega_X = com-protocolo\nEntrega_Y = sem-protocolo\n")
+  var rng = initRand(20261208)
+  let swapXY = (rng.rand(1) == 1)
+  if swapXY:
+    writeFile(evidDir / "Entrega_X.md", formatEvidenceMd("Entrega_X", sSem))
+    writeFile(evidDir / "Entrega_Y.md", formatEvidenceMd("Entrega_Y", sCom))
+    writeFile(abRoot / "chave.txt", "Entrega_X = sem-protocolo\nEntrega_Y = com-protocolo\n")
+  else:
+    writeFile(evidDir / "Entrega_X.md", formatEvidenceMd("Entrega_X", sCom))
+    writeFile(evidDir / "Entrega_Y.md", formatEvidenceMd("Entrega_Y", sSem))
+    writeFile(abRoot / "chave.txt", "Entrega_X = com-protocolo\nEntrega_Y = sem-protocolo\n")
 
   echo "=== Resumo rapido do harness A/B ==="
   echo &"Entrega_X (com-protocolo): {sCom.binBytes} B | tests={sCom.hasTests}/{sCom.testsPass} | media={sCom.benchMeanMs:.2f} ms | p99={sCom.benchP99Ms:.2f} ms | max={sCom.benchMaxMs:.2f} ms"

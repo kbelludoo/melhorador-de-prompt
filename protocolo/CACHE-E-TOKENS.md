@@ -28,7 +28,7 @@ nim c --mm:orc -d:release -o:avaliador/montar_pacote_cego.exe avaliador/montar_p
 - Trunca evidências excedentes (`--max-evidencia 4096`) preservando o prefixo intacto.
 - Com `--gate fail`, retorna código `2` e não gera o arquivo `--out`.
 
-## 3. Números medidos e projeção de economia (`medir_cache.exe`)
+## 3. Números medidos (disco/SO) e projeção analítica de economia (`medir_cache.exe`)
 
 - **Binário**: `avaliador/montar_pacote_cego.exe` = **372.754 bytes** (`364,0 KB`), zero dependências externas.
 - **Desempenho local (N = 30 execuções, Windows x64, Nim 2.4.2)**: média = **7,56 ms** | P99 = **9,90 ms** | máximo = **9,90 ms**.
@@ -56,7 +56,7 @@ O motor binário `D:\projetos\mbvm-db\mbvm.exe` complementa o Prompt Caching atu
 
 > **Regra de isolamento**: `mbvm.exe` e `.mbvm8k2` são de uso **exclusivo do Executor**. **Nunca** envie `.mbvm8k2` nem trechos de `src/` para o **Crítico Cego**, que deve ver apenas evidências de caixa-preta.
 
-Relatório completo em [mbvm-integracao.md](../trabalho/cache-bench/mbvm-integracao.md).
+Relatório completo em [mbvm-integracao.md](../resultados/mbvm-integracao.md).
 
 ## 5. Limites conhecidos
 - Tamanhos em bytes, SHA-1, prefixo comum, Gate 0 e tempos de execução são **medidos diretamente** em disco/SO; os equivalentes de tokens e descontos são **projeções analíticas** com heurística `ceil(bytes/4)` sobre tabelas públicas (sem chamada real a endpoints pagos para ler `cached_tokens` / `cache_read_input_tokens`).

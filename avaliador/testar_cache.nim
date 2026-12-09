@@ -144,24 +144,28 @@ suite "montar_pacote_cego — Invariancia de Prefixo e Gate 0":
     check parseJson(rMiss.outp)["local_cache_hit"].getBool() == false
 
   test "8. Integracao real com mbvm.exe (build + slice-budget menor que fontes brutos)":
-    let mbvmExe = r"D:\projetos\mbvm-db\mbvm.exe"
-    check fileExists(mbvmExe)
-    let avalDir = raiz / "avaliador"
-    let dbOut = tmpDir / "test_aval.mbvm8k2"
-    if fileExists(dbOut): removeFile(dbOut)
-    let (_, bCode) = execCmdEx(quoteShell(mbvmExe) & " build " & quoteShell(avalDir) & " -o " & quoteShell(dbOut))
-    check bCode == 0
-    check fileExists(dbOut)
+    var mbvmExe = getEnv("MBVM_EXE", findExe("mbvm"))
+    if mbvmExe.len == 0 and fileExists(r"D:\projetos\mbvm-db\mbvm.exe"):
+      mbvmExe = r"D:\projetos\mbvm-db\mbvm.exe"
+    if mbvmExe.len == 0 or not fileExists(mbvmExe):
+      echo "  [SKIP] mbvm nao encontrado no PATH/MBVM_EXE; pulando teste opcional."
+    else:
+      let avalDir = raiz / "avaliador"
+      let dbOut = tmpDir / "test_aval.mbvm8k2"
+      if fileExists(dbOut): removeFile(dbOut)
+      let (_, bCode) = execCmdEx(quoteShell(mbvmExe) & " build " & quoteShell(avalDir) & " -o " & quoteShell(dbOut))
+      check bCode == 0
+      check fileExists(dbOut)
 
-    let (sOut, sCode) = execCmdEx(quoteShell(mbvmExe) & " slice-budget " & quoteShell(dbOut) & " evaluatePrompt 200")
-    check sCode == 0
-    check sOut.strip().len > 0
+      let (sOut, sCode) = execCmdEx(quoteShell(mbvmExe) & " slice-budget " & quoteShell(dbOut) & " evaluatePrompt 200")
+      check sCode == 0
+      check sOut.strip().len > 0
 
-    var rawBytes = 0
-    for kind, f in walkDir(avalDir):
-      if kind == pcFile and f.endsWith(".nim"):
-        rawBytes += int(getFileSize(f))
-    check sOut.len < rawBytes
+      var rawBytes = 0
+      for kind, f in walkDir(avalDir):
+        if kind == pcFile and f.endsWith(".nim"):
+          rawBytes += int(getFileSize(f))
+      check sOut.len < rawBytes
 
   test "9. Truncamento UTF-8 seguro nao corta caractere multi-byte ao meio":
     let evUtf8 = tmpDir / "ev_utf8.md"

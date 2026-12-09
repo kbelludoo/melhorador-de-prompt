@@ -1,0 +1,13 @@
+par_id,Entrega_A,Entrega_B
+par-01-csv-resumo-rep-1,sem,com
+par-01-csv-resumo-rep-2,sem,com
+par-01-csv-resumo-rep-3,com,sem
+par-02-log-alerta-rep-1,sem,com
+par-02-log-alerta-rep-2,com,sem
+par-02-log-alerta-rep-3,com,sem
+par-03-buscar-duplicados-rep-1,sem,com
+par-03-buscar-duplicados-rep-2,com,sem
+par-03-buscar-duplicados-rep-3,sem,com
+par-04-api-tarefas-rep-1,com,sem
+par-04-api-tarefas-rep-2,sem,com
+par-04-api-tarefas-rep-3,com,sem

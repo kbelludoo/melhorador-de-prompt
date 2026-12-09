@@ -6,11 +6,11 @@ Esta pasta guarda a **pista fixa** para avaliar o Protocolo Corretor Cego e evit
 
 | Caso | Pedido vago | Tipo | Status |
 |---|---|---|---|
-| `01-csv-resumo` | `faz um programa em Nim que le um csv de vendas e mostra um resumo` | CLI + parser + métricas | Piloto com `pedido-refinado.md` e fixtures em `dados/` |
-| `02-log-alerta` | `cria um script rapido em Nim que analisa logs de servidor e avisa quando der erro` | CLI + análise de logs | Baseline vago |
-| `03-buscar-duplicados` | `quero uma ferramenta simples e leve em Nim pra achar arquivos duplicados numa pasta` | CLI + sistema de arquivos | Baseline vago |
-| `04-api-tarefas` | `faz uma api simples e moderna em Nim de lista de tarefas` | HTTP/JSON | Baseline vago |
-| `05-pagina-status` | `faz uma pagina bonita pra mostrar o status dos meus servicos` | Web UI | Baseline vago |
+| `01-csv-resumo` | `faz um programa em Nim que le um csv de vendas e mostra um resumo` | CLI + parser + métricas | Refinado (`100/100`) + fixtures em `dados/` + A/B `n=3` |
+| `02-log-alerta` | `cria um script rapido em Nim que analisa logs de servidor e avisa quando der erro` | CLI + análise de logs | Refinado (`100/100`) + A/B `n=3` |
+| `03-buscar-duplicados` | `quero uma ferramenta simples e leve em Nim pra achar arquivos duplicados numa pasta` | CLI + sistema de arquivos | Refinado (`100/100`) + A/B `n=3` |
+| `04-api-tarefas` | `faz uma api simples e moderna em Nim de lista de tarefas` | HTTP/JSON | Refinado (`100/100`) + A/B `n=3` |
+| `05-pagina-status` | `faz uma pagina bonita pra mostrar o status dos meus servicos` | Web UI | Refinado (`100/100`) |
 
 ## Como rodar o avaliador (100% Nim)
 

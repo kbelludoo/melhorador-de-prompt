@@ -1,0 +1,13 @@
+par_id,graves_A,medios_A,menores_A,graves_B,medios_B,menores_B,vencedor
+par-01-csv-resumo-rep-1,5,1,2,0,0,0,B
+par-01-csv-resumo-rep-2,5,1,2,0,0,0,B
+par-01-csv-resumo-rep-3,0,1,0,3,1,1,A
+par-02-log-alerta-rep-1,2,2,1,0,0,0,B
+par-02-log-alerta-rep-2,0,0,0,2,3,1,A
+par-02-log-alerta-rep-3,0,0,0,2,2,2,A
+par-03-buscar-duplicados-rep-1,1,1,1,0,0,1,B
+par-03-buscar-duplicados-rep-2,0,0,1,1,1,1,A
+par-03-buscar-duplicados-rep-3,1,1,2,0,1,2,B
+par-04-api-tarefas-rep-1,0,0,0,4,1,0,A
+par-04-api-tarefas-rep-2,4,1,0,0,0,0,B
+par-04-api-tarefas-rep-3,0,0,0,2,1,0,A
