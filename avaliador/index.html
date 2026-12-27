@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Melhorador de Prompt</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f4f5ef;color:#182f2c;font:16px/1.55 system-ui}main{width:min(1100px,92%);margin:5vh auto}
+header,footer{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+small{font:600 12px monospace;letter-spacing:.12em;color:#126458}h1{font-size:clamp(30px,5vw,52px);letter-spacing:-.05em;margin:12px 0 0}p{margin:6px 0 24px;color:#47635b}
+section{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,350px),1fr));gap:18px}
+article{border:1px solid #d3dbd3;background:white;padding:22px;border-radius:18px;min-width:0}
+label{font-weight:700}textarea{width:100%;height:310px;resize:vertical;font:15px/1.6 ui-monospace,monospace;color:inherit;border:0;border-block:1px solid #dde4dc;margin:16px 0;padding:14px 0}
+button{font:600 15px system-ui;border:0;border-radius:9px;background:#126458;color:white;padding:12px 20px;cursor:pointer}
+button:disabled{opacity:.45;cursor:default}output{display:block;white-space:pre-wrap;overflow-wrap:anywhere;background:#e1ece3;padding:18px;border-radius:14px;margin-top:18px}
+b{color:#126458}#sample{background:none;color:#126458;padding:6px}
+</style>
+<main>
+<header><small>● PROCESSAMENTO LOCAL</small><button id="sample">Carregar exemplo</button></header>
+<h1>Melhorador de Prompt</h1>
+<p>Compare a estrutura do pedido e confira os requisitos antes de copiar.</p>
+<section>
+<article><header><label for="input">Pedido original</label><b id="before"></b></header>
+<textarea id="input" placeholder="Descreva a tarefa, os limites e o resultado esperado…" spellcheck="false"></textarea>
+<footer><span id="size">0 bytes</span><button id="run">Refinar pedido →</button></footer></article>
+<article><header><label for="result">Versão revisada</label><b id="after"></b></header>
+<textarea readonly id="result" placeholder="A versão revisada aparecerá aqui."></textarea>
+<footer><span id="change"></span><button id="copy" disabled>Copiar</button></footer></article>
+</section>
+<output id="status" aria-live="polite">A nota mede critérios de estrutura e verificabilidade. Revise o sentido do texto.</output>
+</main>
+<script>
+const el=id=>document.getElementById(id)
+const input=el('input'), result=el('result'), run=el('run'), copy=el('copy'), info=el('status')
+let version=0
+input.oninput=()=>{
+ version++
+ const n=new TextEncoder().encode(input.value).length
+ el('size').textContent=n+' bytes'
+ run.disabled=!input.value.trim()||n>65536
+ copy.disabled=true
+ copy.textContent='Copiar'
+ result.value=el('before').textContent=el('after').textContent=el('change').textContent=''
+ info.textContent=n>65536?'Limite de 65.536 bytes excedido.':'Confira as pendências após refinar.'
+}
+el('sample').onclick=()=>{input.value='Crie uma API rápida para consultar pedidos.\nLatência <= 100 ms\nNão usar serviços externos.';input.oninput()}
+run.onclick=async()=>{
+ const current=version
+ run.disabled=true
+ try{
+  const r=await fetch('/refinar',{method:'POST',headers:{'X-Prompt':'1'},body:input.value})
+  const d=await r.json()
+  if(current!==version)return
+  if(!r.ok)throw Error(d.erro)
+  result.value=d.refinado
+  el('before').textContent=d.antes.nota+'/100'
+  el('after').textContent=d.depois.nota+'/100'
+  el('change').textContent=(d.delta>0?'+':'')+d.delta+' pontos'
+  info.textContent=['Métricas distintas: '+d.antes.metricas_count,...d.pendencias,...new Set([...d.depois.graves,...d.depois.medios,...d.depois.menores])].join('\n')
+  copy.disabled=d.conflitos.length>0
+ }catch(e){if(current===version)info.textContent='Falha ao refinar. '+e.message}
+ finally{if(current===version)run.disabled=false}
+}
+copy.onclick=async()=>{try{await navigator.clipboard.writeText(result.value);copy.textContent='Copiado'}catch{result.select();info.textContent='Use Ctrl+C para copiar.'}}
+run.disabled=true
+</script></html>

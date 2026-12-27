@@ -1,5 +1,22 @@
 # Melhorador de Prompt — Protocolo Corretor Cego
 
+## Experimente o refinador local
+
+Na raiz do projeto, com Nim 2.4.2 e um compilador C, rode no PowerShell
+
+```powershell
+nim c --mm:orc -d:release avaliador/avaliar_prompt.nim
+nim c --mm:orc -d:release avaliador/web.nim
+./avaliador/avaliar_prompt.exe casos/01-csv-resumo/pedido-vago.txt --refinar --json
+./avaliador/web.exe
+```
+
+Abra [127.0.0.1:18768](http://127.0.0.1:18768/), carregue o exemplo e clique em **Refinar pedido**. Encerre com Ctrl+C. Para outra porta, use `./avaliador/web.exe 18769`. O servidor aceita até 65.536 bytes por pedido e processa o texto em memória. Recompile o servidor depois de editar o HTML incorporado.
+
+Sem `--json`, o refinador imprime o pedido e envia avisos para stderr. Sem `--refinar`, a CLI mantém a avaliação tradicional. O modo de refinamento preserva o texto original, acrescenta instruções de verificação e aponta termos que precisam de critérios. O código de saída 2 indica conflito e mantém o pedido intacto. O código 1 indica erro de entrada. Uma nota maior mede a estrutura segundo as regras do avaliador. Confira se o resultado atende à intenção antes de usá-lo.
+
+Consulte o [guia com exemplos, integrações, testes e limites](biblioteca/refinador-local/README.md).
+
 **Um sistema completo em Nim 2.4.2 (`--mm:orc`, zero dependências externas) para transformar pedidos vagos em especificações verificáveis, auditar entregas às cegas e economizar tokens com arquitetura cache-first.**
 
 ---

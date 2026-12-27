@@ -1,4 +1,5 @@
-import std/[os, strutils, unicode, json, sets, sequtils]
+import std/[strutils, unicode, json, sets, sequtils, tables]
+when isMainModule: import std/os
 
 type
   AvaliacaoResult = object
@@ -44,12 +45,12 @@ proc stripQuotedAndCode(text: string): string =
     elif ch == '"' and not inBacktick:
       inQuote = not inQuote
       result.add(' ')
-    elif not inBacktick and not inQuote:
+    elif ch == '\n' or (not inBacktick and not inQuote):
       result.add(ch)
     else:
       result.add(' ')
 
-proc countMetrics(lowerText: string): int =
+proc countMetrics(lowerText: string, seen: var HashSet[string]): int =
   ## Conta ocorrencias de numeros seguidos de unidade tecnica ou dimensao (ex: 10 ms, 500 KB, 2560x1440).
   const units = ["rodadas", "linhas", "bytes", "ms", "kb", "mb", "gb", "hz", "%", "s"]
   var i = 0
@@ -73,7 +74,8 @@ proc countMetrics(lowerText: string): int =
         if k < n and isAsciiDigit(lowerText[k]):
           while k < n and isAsciiDigit(lowerText[k]):
             inc k
-          inc result
+          let key = lowerText[i..<j] & "x" & lowerText[j+sepLen..<k]
+          if not seen.containsOrIncl(key): inc result
           i = k
           continue
 
@@ -87,7 +89,8 @@ proc countMetrics(lowerText: string): int =
         if uStart + u.len <= n and lowerText[uStart ..< uStart + u.len] == u:
           let after = uStart + u.len
           if u == "%" or after == n or isWordBoundaryChar(lowerText[after]):
-            inc result
+            let key = lowerText[i..<j].replace(',', '.') & u
+            if not seen.containsOrIncl(key): inc result
             i = after
             matched = true
             break
@@ -110,13 +113,56 @@ proc hasExactWord(text, word: string): bool =
       return true
     start = idx + 1
 
-proc evaluatePrompt*(path: string): AvaliacaoResult =
-  let raw = stripBom(readFile(path))
+proc relevant(text: string): string =
+  for line in text.splitLines:
+    let clean = strutils.strip(line, chars = {' ', '\t', '-', '*', '#'})
+    if clean.startsWith("exemplo") or clean.startsWith("ignorar:") or
+        clean.startsWith("descartado:") or clean.startsWith(">"): continue
+    let cut = line.find("exemplo descartado:")
+    result.add(if cut < 0: line else: line[0..<cut])
+    result.add '\n'
+
+proc conflicts(text: string): seq[string] =
+  # Uma diretiva por linha. Intervalos fechados com a mesma grandeza e unidade.
+  var rules = initTable[string, bool]()
+  var bounds = initTable[string, tuple[lo, hi: float]]()
+  for part in text.replace(';', '\n').splitLines:
+    let line = strutils.strip(part, chars = {' ', '\t', '-', '*', '.'})
+    for prefix in ["usar ", "use ", "não usar ", "nao usar ", "não use ", "nao use ", "proibido usar "]:
+      if line.startsWith(prefix):
+        let obj = line[prefix.len..^1]
+        let yes = prefix.startsWith("u")
+        if obj.len > 0 and obj in rules and rules[obj] != yes:
+          result.add("Uso obrigatório e proibido: " & obj)
+        rules[obj] = yes
+    for op in ["<=", ">="]:
+      let pair = line.split(op, 1)
+      if pair.len != 2: continue
+      let name = strutils.strip(pair[0])
+      let rhs = strutils.strip(pair[1]).replace(',', '.')
+      var i = 0
+      while i < rhs.len and rhs[i] in {'0'..'9', '.'}: inc i
+      let unit = strutils.strip(rhs[i..^1])
+      if name.len == 0 or i == 0 or unit notin ["ms","s","kb","mb","gb","%","hz","bytes","linhas","rodadas"]: continue
+      try:
+        let value = parseFloat(rhs[0..<i])
+        let key = name & " (" & unit & ")"
+        var b = bounds.getOrDefault(key, (-Inf, Inf))
+        if op == "<=": b.hi = min(b.hi, value)
+        else: b.lo = max(b.lo, value)
+        bounds[key] = b
+        if b.lo > b.hi: result.add("Limites incompatíveis: " & key)
+      except ValueError: discard
+
+proc analyze(raw: string, path = ""): AvaliacaoResult =
   let lower = unicode.toLower(raw)
   let lowerNoQuotes = unicode.toLower(stripQuotedAndCode(raw))
 
-  let words = strutils.splitWhitespace(raw).len
-  let metrics = countMetrics(lower)
+  let active = relevant(lowerNoQuotes)
+  let words = strutils.splitWhitespace(active).len
+  var seen = initHashSet[string]()
+  let metrics = countMetrics(active, seen)
+  let problems = conflicts(active)
 
   # 1. Estrutura (40 pts)
   var estrutura = 0
@@ -197,14 +243,14 @@ proc evaluatePrompt*(path: string): AvaliacaoResult =
   var antiVag = 25 - (foundVague.len * penaltyPerTerm)
   if antiVag < 0: antiVag = 0
 
-  var total = estrutura + verif + antiVag
+  var total = estrutura + verif + antiVag - min(20, problems.len * 10)
   if raw.len > 12288:
     total -= 5
   if total > 100: total = 100
   if total < 0: total = 0
 
   # Classificacao de defeitos
-  var graves: seq[string] = @[]
+  var graves = problems
   var medios: seq[string] = @[]
   var menores: seq[string] = @[]
 
@@ -263,40 +309,89 @@ proc evaluatePrompt*(path: string): AvaliacaoResult =
     cacheAviso: cacheMsg
   )
 
+proc evaluatePrompt*(path: string): AvaliacaoResult =
+  analyze(stripBom(readFile(path)), path)
+
+proc report(res: AvaliacaoResult): JsonNode =
+  %*{"arquivo":res.arquivo, "nota":res.nota, "estrutura":res.estrutura,
+     "verificabilidade":res.verificabilidade, "anti_vagueza":res.antiVagueza,
+     "metricas_count":res.metricasCount, "termos_vagos":res.termosVagos,
+     "graves":res.graves, "medios":res.medios, "menores":res.menores,
+     "cache_higiene_ok":res.cacheHigieneOk, "cache_aviso":res.cacheAviso}
+
+proc refine*(raw: string): JsonNode =
+  if strutils.strip(raw).len == 0 or validateUtf8(raw) != -1:
+    raise newException(ValueError, "Informe um pedido em UTF-8.")
+  let before = analyze(raw)
+  let issues = conflicts(relevant(unicode.toLower(stripQuotedAndCode(raw))))
+  let header = "[VISÃO] Pedido original\n"
+  var draft = raw
+  if not raw.startsWith(header) and issues.len == 0 and before.nota < 100:
+    draft = header & raw & "\n\nPRIORIDADES\nAtenda ao pedido preservando as restrições explícitas.\n" &
+      "RESTRIÇÕES (P0)\nNão invente requisitos nem altere o objetivo.\n" &
+      "VERIFICAÇÃO\nPara cada requisito, apresente um teste de caixa-preta ou uma evidência observável.\n" &
+      "PRONTO QUANDO\nCada requisito tiver evidência. Registre pendências sem afirmar conclusão."
+    if before.termosVagos.len > 0:
+      draft.add("\nAntes de executar, confirme o significado de: " & before.termosVagos.join(", ") & ".")
+    if before.metricasCount > 0:
+      draft.add("\nCompare os valores observados com os limites indicados no pedido.")
+  let after = analyze(draft)
+  var questions: seq[string]
+  if issues.len > 0: questions.add("Resolva os conflitos antes de executar.")
+  if before.metricasCount == 0: questions.add("Se houver limite mensurável, indique valor e unidade.")
+  if before.termosVagos.len > 0: questions.add("Defina critérios para: " & before.termosVagos.join(", "))
+  %*{"antes":report(before), "depois":report(after), "refinado":draft,
+     "conflitos":issues, "pendencias":questions, "delta":after.nota-before.nota}
+
 when isMainModule:
+  const usage = "Uso: avaliar_prompt <arquivo UTF-8> [--refinar] [--json]\n" &
+    "0 sucesso | 1 erro de entrada | 2 conflito em --refinar (original preservado)"
   var path = ""
   var asJson = false
+  var refining = false
   for i in 1 .. paramCount():
     let arg = paramStr(i)
-    if arg == "--json":
+    if arg in ["-h", "--help"]:
+      echo usage
+      quit(0)
+    elif arg == "--refinar":
+      refining = true
+    elif arg == "--json":
       asJson = true
     elif path.len == 0:
       path = arg
     else:
-      stderr.writeLine("Uso: avaliar_prompt <arquivo> [--json]")
+      stderr.writeLine(usage)
       quit(1)
 
   if path.len == 0 or not fileExists(path):
-    stderr.writeLine("Erro: informe um arquivo existente. Uso: avaliar_prompt <arquivo> [--json]")
+    stderr.writeLine("Erro: informe um arquivo existente. ", usage)
     quit(1)
 
-  let res = evaluatePrompt(path)
+  var source: string
+  try:
+    source = stripBom(readFile(path))
+  except IOError:
+    stderr.writeLine("Erro ao ler o arquivo.")
+    quit(1)
+  if validateUtf8(source) != -1:
+    stderr.writeLine("Erro: arquivo fora de UTF-8.")
+    quit(1)
+  if refining:
+    try:
+      let data = refine(source)
+      if asJson: echo data
+      else:
+        echo data["refinado"].getStr
+        for item in data["conflitos"]: stderr.writeLine(item.getStr)
+        for item in data["pendencias"]: stderr.writeLine(item.getStr)
+      quit(if data["conflitos"].len > 0: 2 else: 0)
+    except ValueError as e:
+      stderr.writeLine(e.msg)
+      quit(1)
+  let res = analyze(source, path)
   if asJson:
-    let j = %*{
-      "arquivo": res.arquivo,
-      "nota": res.nota,
-      "estrutura": res.estrutura,
-      "verificabilidade": res.verificabilidade,
-      "anti_vagueza": res.antiVagueza,
-      "metricas_count": res.metricasCount,
-      "termos_vagos": res.termosVagos,
-      "graves": res.graves,
-      "medios": res.medios,
-      "menores": res.menores,
-      "cache_higiene_ok": res.cacheHigieneOk,
-      "cache_aviso": res.cacheAviso
-    }
-    echo $j
+    echo report(res)
   else:
     echo "Arquivo: ", res.arquivo
     echo "Nota: ", res.nota, "/100 (Estrutura=", res.estrutura,

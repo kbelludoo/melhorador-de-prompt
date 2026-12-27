@@ -1,0 +1,34 @@
+import std/[asynchttpserver, asyncdispatch, json, strutils, os]
+import avaliar_prompt
+
+const page = staticRead("index.html")
+let port = if paramCount() == 0: 18768 else: parseInt(paramStr(1))
+if port notin 1024..65535: quit("Porta inválida", 1)
+proc address(): string = "127.0.0.1:" & $port
+
+proc handle(req: Request) {.async, gcsafe.} =
+  let host = address()
+  let headers = newHttpHeaders({"Cache-Control":"no-store",
+    "X-Content-Type-Options":"nosniff",
+    "Content-Security-Policy":"default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'"})
+  if req.headers.getOrDefault("Host") != host or
+      (req.headers.hasKey("Origin") and req.headers["Origin"] != "http://" & host):
+    await req.respond(Http403, "", headers)
+  elif req.reqMethod == HttpGet and req.url.path == "/":
+    headers["Content-Type"] = "text/html; charset=utf-8"
+    await req.respond(Http200, page, headers)
+  elif req.reqMethod == HttpPost and req.url.path == "/refinar":
+    if req.headers.getOrDefault("X-Prompt") != "1":
+      await req.respond(Http403, "", headers)
+      return
+    headers["Content-Type"] = "application/json; charset=utf-8"
+    try:
+      let data = refine(req.body)
+      await req.respond(Http200, $data, headers)
+    except ValueError as e:
+      await req.respond(Http400, $(%*{"erro":e.msg}), headers)
+  else:
+    await req.respond(Http404, "", headers)
+
+echo "http://", address()
+waitFor newAsyncHttpServer(maxBody = 65536).serve(Port(port), handle, "127.0.0.1")
