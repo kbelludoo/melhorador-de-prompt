@@ -131,6 +131,33 @@ echo &"| molde nao preenchido (placeholders) | {molde.nota} | graves={molde.grav
      (if molde.nota < 50 and molde.graves > 0: "OK" else: "FALHA")
 if molde.nota >= 50 or molde.graves == 0: falhou = true
 
+# Regressao (uso real): conteudo na linha do cabecalho ("Fixo: ...") conta.
+let fixoInline = notaDe("fixo-inline.md", """
+VISAO
+Ferramenta de linha de comando que baixa um video de URL publica para arquivo local retomando downloads interrompidos.
+PRIORIDADES
+1. Nunca entregar arquivo corrompido como completo. 2. Retomar apos queda de rede.
+RESTRICOES (P0)
+Nunca sobrescrever arquivo existente sem confirmacao e nenhuma dependencia externa alem da stdlib.
+ALVO (P1)
+Download de 100 MB com media >= 20 MB/s e memoria maxima <= 64 MB.
+ESCOPO / CENA
+Um unico video por execucao, sem playlists nem conversao de formato.
+INTERFACES / CONTROLES
+Comando baixar com URL e saida opcional, progresso em stderr e resultado em stdout.
+VERIFICACAO
+Teste de caixa-preta com servidor local conferindo hash do arquivo e retomada apos matar a conexao no meio.
+PRONTO QUANDO
+Hash confere nos dois cenarios e nenhum defeito grave ou medio aberto.
+FIXO x VARIAVEL
+Fixo: protocolo, restricoes e criterios de verificacao. Variavel: URL, caminho de saida e tamanho do arquivo.
+AMBIENTE
+Nim 2.4.4 em Linux e Windows, zero dependencias externas.
+""")
+echo &"| fixo inline na linha do cabecalho | {fixoInline.nota} | graves={fixoInline.graves} | " &
+     (if fixoInline.nota >= 95 and fixoInline.graves == 0: "OK" else: "FALHA")
+if fixoInline.nota < 95 or fixoInline.graves > 0: falhou = true
+
 if falhou:
   stderr.writeLine("ERRO: Um ou mais criterios do avaliador estatico falharam.")
   quit(1)

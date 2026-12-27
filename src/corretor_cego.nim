@@ -170,7 +170,7 @@ proc cmdBundle(o: Opcoes): int =
     stderr.writeLine("GATE_FAIL: corrija falhas deterministicas antes de acionar o critico cego.")
     return 2
   let pacote = pacoteDasOpcoes(o)
-  let cacheDb = o.opt("cache-db")
+  let cacheDb = o.opt("cache-db", "trabalho" / "cache-vereditos.jsonl")
   let salvo = buscarVeredito(cacheDb, pacote.auditKey)
   if salvo.len > 0:
     if "json-stats" in o.flags:
