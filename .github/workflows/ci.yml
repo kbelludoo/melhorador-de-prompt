@@ -1,0 +1,27 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  testes:
+    name: Testes (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Instalar Nim
+        uses: jiro4989/setup-nim-action@v2
+        with:
+          nim-version: "2.4.4"
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Compilar e rodar as suites (avaliador, cache, CLI)
+        run: nimble test
+      - name: Smoke test da CLI
+        shell: bash
+        run: |
+          ./bin/corretor-cego --version || ./bin/corretor-cego.exe --version
