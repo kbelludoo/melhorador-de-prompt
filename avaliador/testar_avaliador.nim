@@ -78,6 +78,55 @@ for c in casos:
   let status = if ok: "OK" else: "FALHA"
   echo &"| {c.nome} | {nota} | {est} | {verif} | {anti} | {met} | {g} | {m} | {mn} | {status} |"
 
+# --- Anti-gaming: armadilhas que antes tiravam 100/100 ---
+let tmpDir = getTempDir() / "corretor-cego-test-avaliador"
+createDir(tmpDir)
+
+proc notaDe(nome, conteudo: string): tuple[nota, graves: int] =
+  let caminho = tmpDir / nome
+  writeFile(caminho, conteudo)
+  let (outp, code) = execCmdEx(quoteShell(avaliadorExe) & " " &
+                               quoteShell(caminho) & " --json")
+  if code != 0:
+    stderr.writeLine("Falha no avaliador em " & nome & ": " & outp)
+    quit(1)
+  let j = parseJson(outp)
+  (j["nota"].getInt(), j["graves"].len)
+
+let gaming = notaDe("gaming.md", """
+VISAO bla bla bla bla bla bla bla bla bla bla bla bla bla bla bla bla
+PRIORIDADES nada
+RESTRICOES P0 nunca sem nenhum zero proibido nao
+ALVO P1 10 ms 20 ms 30 ms 40 kb 50 % 60 hz
+ESCOPO CENA INTERFACES CONTROLES
+VERIFICACAO caixa-preta teste automatizado unittest
+PRONTO QUANDO grave menor rodadas passarem
+AMBIENTE FIXO VARIAVEL
+""")
+echo &"| gaming (secoes vazias + numeros soltos) | {gaming.nota} | graves={gaming.graves} | " &
+     (if gaming.nota < 50 and gaming.graves > 0: "OK" else: "FALHA")
+if gaming.nota >= 50 or gaming.graves == 0: falhou = true
+
+let molde = notaDe("molde.md", """
+[VISAO] <descreva o produto aqui com detalhes>
+PRIORIDADES
+1. <requisito mais importante do projeto>
+RESTRICOES (P0)
+- <o que nunca pode quebrar aqui>
+ALVO (P1)
+- Orcamento: media <= <valor em ms aqui>
+VERIFICACAO
+- Caixa-preta: <testes que exercitam cada entrada>
+PRONTO QUANDO
+- <criterio de parada bem definido>
+FIXO x VARIAVEL
+- Fixo: <estrutura fixa do molde>
+- Variavel: <parte variavel do molde>
+""")
+echo &"| molde nao preenchido (placeholders) | {molde.nota} | graves={molde.graves} | " &
+     (if molde.nota < 50 and molde.graves > 0: "OK" else: "FALHA")
+if molde.nota >= 50 or molde.graves == 0: falhou = true
+
 if falhou:
   stderr.writeLine("ERRO: Um ou mais criterios do avaliador estatico falharam.")
   quit(1)

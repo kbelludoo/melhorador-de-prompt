@@ -118,14 +118,16 @@ proc imprimirAvaliacao(res: AvaliacaoResult, asJson: bool) =
       "anti_vagueza": res.antiVagueza, "metricas_count": res.metricasCount,
       "termos_vagos": res.termosVagos, "graves": res.graves,
       "medios": res.medios, "menores": res.menores,
-      "cache_higiene_ok": res.cacheHigieneOk, "cache_aviso": res.cacheAviso
+      "cache_higiene_ok": res.cacheHigieneOk, "cache_aviso": res.cacheAviso,
+      "secoes_sem_conteudo": res.secoesSemConteudo,
+      "placeholders_nao_preenchidos": res.placeholdersNaoPreenchidos
     })
   else:
     echo "Arquivo: ", res.arquivo
     echo "Nota: ", res.nota, "/100 (Estrutura=", res.estrutura,
          "/40, Verificabilidade=", res.verificabilidade,
          "/35, Anti-vagueza=", res.antiVagueza, "/25)"
-    echo "Metricas numericas: ", res.metricasCount,
+    echo "Metricas ancoradas: ", res.metricasCount,
          " | Termos vagos: ",
          (if res.termosVagos.len == 0: "nenhum" else: res.termosVagos.join(", "))
     echo "Cache higiene: ", res.cacheAviso

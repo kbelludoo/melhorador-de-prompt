@@ -52,8 +52,8 @@ Todas compilam com `nim c --mm:orc -d:release` sem dependências externas:
 | Ferramenta | O que faz |
 |---|---|
 | [`src/corretor_cego.nim`](src/corretor_cego.nim) | **CLI única `corretor-cego`** (`prompt`/`check`/`bundle`/`record`/`next`/`status`), reusando o avaliador e o montador abaixo |
-| [`avaliar_prompt.nim`](avaliador/avaliar_prompt.nim) | Avaliador estático de prompts (0–100 pts), caça a termos vagos, regra anti-inchaço (`> 12 KB`) e higiene de cache |
-| [`testar_avaliador.nim`](avaliador/testar_avaliador.nim) | Suíte de regressão nos 5 casos vagos vs refinados + `pedidos/01-circuito.txt` (**11/11 OK**) |
+| [`avaliar_prompt.nim`](avaliador/avaliar_prompt.nim) | Avaliador estático de prompts (0–100 pts) **anti-gaming**: seção só pontua com conteúdo próprio (sem placeholder de molde), métrica só conta ancorada em ALVO/VERIFICAÇÃO/PRONTO ou com comparador, texto repetitivo penaliza; mais caça a termos vagos, regra anti-inchaço (`> 12 KB`) e higiene de cache |
+| [`testar_avaliador.nim`](avaliador/testar_avaliador.nim) | Suíte de regressão nos 5 casos vagos vs refinados + `pedidos/01-circuito.txt` + 2 armadilhas anti-gaming (seções vazias com números soltos e molde não preenchido, ambas < 50) (**13/13 OK**) |
 | [`montar_pacote_cego.nim`](avaliador/montar_pacote_cego.nim) | Monta pacotes `FIXO → VARIÁVEL` com normalização CRLF/LF, truncamento UTF-8 seguro, `--gate` e `--cache-db` |
 | [`testar_cache.nim`](avaliador/testar_cache.nim) | Suíte de testes de invariância de prefixo, Gate 0, Nível 0, UTF-8 e `mbvm.exe` (**9/9 OK**) |
 | [`testar_cli.nim`](avaliador/testar_cli.nim) | Suíte de caixa-preta da CLI: ciclo `prompt → check → bundle → record → status → next`, Gate 0 e cache (**5/5 OK**) |
