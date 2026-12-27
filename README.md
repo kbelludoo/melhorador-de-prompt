@@ -37,6 +37,12 @@ Sem `--json`, o refinador imprime o pedido e envia avisos para stderr. Sem `--re
 
 Consulte o [guia com exemplos, integrações, testes e limites](biblioteca/refinador-local/README.md).
 
+## Instalar a CLI e rodar os testes
+
+Linux/macOS: `sh install.sh` instala `corretor-cego` em `~/.local/bin`. Windows (PowerShell): `./install.ps1` instala em `%USERPROFILE%\bin`. Os dois só precisam de Nim e um compilador C, sem dependências.
+
+Para rodar as suítes (avaliador, cache e CLI) em qualquer sistema: `nimble test`. A CI roda o mesmo em Linux e Windows a cada push/PR.
+
 **Um sistema completo em Nim 2.4.2 (`--mm:orc`, zero dependências externas) para transformar pedidos vagos em especificações verificáveis, auditar entregas às cegas e economizar tokens com arquitetura cache-first.**
 
 ---
