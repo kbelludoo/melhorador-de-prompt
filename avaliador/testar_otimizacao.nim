@@ -72,8 +72,10 @@ proc lerUtf8Sig(caminho: string): string =
 
 let raiz = parentDir(dirTeste)
 var corpus: seq[string] = @[]
-for caminho in walkFiles(raiz / "casos" / "*" / "pedido-*"):
-  corpus.add(caminho)
+# walkDirRec em vez de glob: o padrao com separadores nao casa no Windows.
+for caminho in walkDirRec(raiz / "casos"):
+  if extractFilename(caminho).startsWith("pedido-"):
+    corpus.add(caminho)
 corpus.sort()
 doAssert corpus.len >= 10, "corpus com " & $corpus.len & " casos"
 
