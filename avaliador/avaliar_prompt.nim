@@ -167,12 +167,31 @@ proc evaluatePrompt*(path: string): AvaliacaoResult =
   # 3. Anti-vagueza (25 pts)
   const vagueList = [
     "rápido", "rapido", "bonito", "bonita", "simples", "leve",
-    "moderno", "moderna", "liso", "eficiente", "otimizado"
+    "moderno", "moderna", "liso", "eficiente", "otimizado",
+    # cobertura ampliada: adjetivos de qualidade sem métrica objetiva
+    # (nenhum destes termos ocorre nos casos refinados da suíte)
+    "robusto", "robusta", "escalável", "escalavel", "escaláveis", "escalaveis",
+    "flexível", "flexivel", "flexíveis", "flexiveis",
+    "performático", "performatico", "performática", "performatica",
+    "responsivo", "responsiva", "genérico", "generico", "genérica", "generica",
+    "intuitivo", "intuitiva", "elegante", "inteligente",
+    "sofisticado", "sofisticada", "avançado", "avancado", "avançada", "avancada",
+    "poderoso", "poderosa", "eficaz", "bacana", "bonitinho",
+    "apropriado", "apropriada", "apropriadamente"
+  ]
+  # Hedges em frase (contêm espaço ou hífen, não são palavra única): checagem por substring.
+  const vaguePhrases = [
+    "melhor possível", "melhor possivel", "se possível", "se possivel",
+    "quando possível", "quando possivel", "máximo possível", "maximo possível",
+    "user-friendly", "user friendly", "da melhor forma", "da melhor maneira"
   ]
   var foundVague = initOrderedSet[string]()
   for v in vagueList:
     if hasExactWord(lowerNoQuotes, v):
       foundVague.incl(v)
+  for p in vaguePhrases:
+    if p in lowerNoQuotes:
+      foundVague.incl(p)
 
   let penaltyPerTerm = if metrics < 2: 5 else: 2
   var antiVag = 25 - (foundVague.len * penaltyPerTerm)
