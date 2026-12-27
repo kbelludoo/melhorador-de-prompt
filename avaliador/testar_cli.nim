@@ -1,6 +1,6 @@
 ## Testes de caixa-preta da CLI corretor-cego (prompt/check/bundle/record/
 ## next/status), exercitando o binario compilado como um usuario faria.
-import std/[unittest, os, osproc, strutils]
+import std/[unittest, os, osproc, strutils, streams]
 
 proc acharRaiz(): string =
   for cand in [parentDir(parentDir(currentSourcePath())),
@@ -114,8 +114,13 @@ suite "corretor-cego CLI":
 
   test "check le de stdin e --explain mostra secoes":
     let refinado = raiz / "casos" / "01-csv-resumo" / "pedido-refinado.md"
-    let cmd = quoteShell(cli) & " check - --explain < " & quoteShell(refinado)
-    let (o, c) = execCmdEx(cmd)
+    let p = startProcess(cli, args = ["check", "-", "--explain"],
+                         options = {poUsePath})
+    p.inputStream.write(readFile(refinado))
+    p.inputStream.close()
+    let o = p.outputStream.readAll()
+    let c = p.waitForExit()
+    p.close()
     check c == 0
     check "Secoes:" in o
     check "[x] VISAO" in o
