@@ -18,6 +18,7 @@ type
     cacheAviso*: string
     secoesSemConteudo*: seq[string]
     placeholdersNaoPreenchidos*: int
+    sinaisQualidade*: seq[string]
 
 proc stripBom(s: string): string =
   if s.startsWith("\xEF\xBB\xBF"):
@@ -456,6 +457,19 @@ proc analyze(raw: string, path = ""): AvaliacaoResult =
   if not cacheOk:
     medios.add(cacheMsg)
 
+  # Sinais de qualidade fora do template: prompt concreto sem secoes tira
+  # nota baixa de aderencia, mas nao e pedido vago. Sinal aditivo, sem
+  # mudar a nota, para o usuario nao confundir as duas coisas.
+  var sinais: seq[string] = @[]
+  if containsAny(active, ["nunca", "nenhum", "nenhuma", "proibid", "não ", "nao "]):
+    sinais.add("restricao negativa")
+  if metrics >= 1: sinais.add("metrica ancorada")
+  if containsAny(active, ["pronto quando", "pronto se", "critério", "criterio"]):
+    sinais.add("criterio de pronto")
+  if containsAny(active, ["teste", "caixa-preta", "caixa preta", "verific"]):
+    sinais.add("verificacao citada")
+  if palavrasSignificativas(active).len >= 40: sinais.add("descricao detalhada")
+
   result = AvaliacaoResult(
     arquivo: path,
     nota: total,
@@ -471,7 +485,8 @@ proc analyze(raw: string, path = ""): AvaliacaoResult =
     medios: medios,
     menores: menores,
     cacheHigieneOk: cacheOk,
-    cacheAviso: cacheMsg
+    cacheAviso: cacheMsg,
+    sinaisQualidade: sinais
   )
 
 proc evaluatePrompt*(path: string): AvaliacaoResult =
@@ -483,7 +498,8 @@ proc report*(res: AvaliacaoResult): JsonNode =
      "metricas_count":res.metricasCount, "metricas_ancoradas":res.ancoradas,
      "secoes_sem_conteudo":res.secoesSemConteudo, "placeholders_nao_preenchidos":res.placeholdersNaoPreenchidos, "termos_vagos":res.termosVagos,
      "graves":res.graves, "medios":res.medios, "menores":res.menores,
-     "cache_higiene_ok":res.cacheHigieneOk, "cache_aviso":res.cacheAviso}
+     "cache_higiene_ok":res.cacheHigieneOk, "cache_aviso":res.cacheAviso,
+     "sinais_qualidade":res.sinaisQualidade}
 
 proc refine*(raw: string): JsonNode =
   if strutils.strip(raw).len == 0 or validateUtf8(raw) != -1:
@@ -493,10 +509,23 @@ proc refine*(raw: string): JsonNode =
   let header = "[VISÃO] Pedido original\n"
   var draft = raw
   if not raw.startsWith(header) and issues.len == 0 and before.nota < 100:
-    draft = header & raw & "\n\nPRIORIDADES\nAtenda ao pedido preservando as restrições explícitas.\n" &
-      "RESTRIÇÕES (P0)\nNão invente requisitos nem altere o objetivo.\n" &
-      "VERIFICAÇÃO\nPara cada requisito, apresente um teste de caixa-preta ou uma evidência observável com resultado esperado e obtido.\n" &
-      "PRONTO QUANDO\nCada requisito tiver evidência. Registre pendências sem afirmar conclusão."
+    let existentes = parseSecoes(relevant(unicode.toLower(stripQuotedAndCode(raw))))
+    proc temSecao(nome: string): bool =
+      for (n, c) in existentes:
+        if n == nome and unicasSignificativas(c) >= 3: return true
+    draft = header & raw
+    if not temSecao("prioridades"):
+      draft.add("\n\nPRIORIDADES\n1. Atenda ao pedido original preservando todas as restrições explícitas e o objetivo declarado.\n2. Corretude e previsibilidade antes de desempenho e tamanho.")
+    if not temSecao("restricoes"):
+      draft.add("\nRESTRIÇÕES (P0)\nNão invente requisitos, não altere o objetivo e nunca omita pendências ou limites conhecidos da entrega.")
+    if not temSecao("escopo"):
+      draft.add("\nESCOPO / CENA\nSomente o que o pedido original descreve, sem funcionalidades adicionais não solicitadas pelo usuário.")
+    if not temSecao("interfaces"):
+      draft.add("\nINTERFACES / CONTROLES\nEntradas, comandos e saídas exatamente como descritos no pedido original, sem mudar formatos combinados.")
+    if not temSecao("verificacao"):
+      draft.add("\nVERIFICAÇÃO\nPara cada requisito, apresente um teste de caixa-preta automatizado ou uma evidência observável e reproduzível do comportamento.")
+    if not temSecao("pronto"):
+      draft.add("\nPRONTO QUANDO\nCada requisito tiver evidência de caixa-preta aprovada e nenhum defeito grave ou médio restar; registre pendências sem afirmar conclusão.")
     if before.termosVagos.len > 0:
       draft.add("\nAntes de executar, confirme o significado de: " & before.termosVagos.join(", ") & ".")
     if before.ancoradas > 0:
@@ -565,6 +594,9 @@ when isMainModule:
          "/35, Anti-vagueza=", res.antiVagueza, "/25)"
     echo "Metricas numericas: ", res.metricasCount,
          " | Termos vagos: ", (if res.termosVagos.len == 0: "nenhum" else: res.termosVagos.join(", "))
+    if res.nota < 80 and res.sinaisQualidade.len >= 3:
+      echo "Sinais de qualidade: ", res.sinaisQualidade.join(", "),
+           " (a nota mede aderencia ao protocolo; o pedido ja e concreto)"
     echo "Cache higiene: ", res.cacheAviso
     echo "Defeitos -> Graves: ", res.graves.len, ", Medios: ", res.medios.len, ", Menores: ", res.menores.len
     for g in res.graves: echo "  [GRAVE] ", g
