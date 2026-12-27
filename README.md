@@ -53,7 +53,7 @@ Todas compilam com `nim c --mm:orc -d:release` sem dependências externas:
 |---|---|
 | [`src/corretor_cego.nim`](src/corretor_cego.nim) | **CLI única `corretor-cego`** (`prompt`/`check`/`bundle`/`record`/`next`/`status`), reusando o avaliador e o montador abaixo |
 | [`avaliar_prompt.nim`](avaliador/avaliar_prompt.nim) | Avaliador estático de prompts (0–100 pts) **anti-gaming**: seção só pontua com conteúdo próprio (sem placeholder de molde), métrica só conta ancorada em ALVO/VERIFICAÇÃO/PRONTO ou com comparador, texto repetitivo penaliza; mais caça a termos vagos, regra anti-inchaço (`> 12 KB`) e higiene de cache |
-| [`testar_avaliador.nim`](avaliador/testar_avaliador.nim) | Suíte de regressão nos 5 casos vagos vs refinados + `pedidos/01-circuito.txt` + 2 armadilhas anti-gaming (seções vazias com números soltos e molde não preenchido, ambas < 50) (**13/13 OK**) |
+| [`testar_avaliador.nim`](avaliador/testar_avaliador.nim) | Suíte de regressão nos 5 casos vagos vs refinados + `pedidos/01-circuito.txt` + 2 armadilhas anti-gaming (seções vazias com números soltos e molde não preenchido, ambas < 50) (**17/17 OK**) |
 | [`montar_pacote_cego.nim`](avaliador/montar_pacote_cego.nim) | Monta pacotes `FIXO → VARIÁVEL` com normalização CRLF/LF, truncamento UTF-8 seguro, `--gate` e `--cache-db` |
 | [`testar_cache.nim`](avaliador/testar_cache.nim) | Suíte de testes de invariância de prefixo, Gate 0, Nível 0, UTF-8 e `mbvm.exe` (**9/9 OK**) |
 | [`testar_cli.nim`](avaliador/testar_cli.nim) | Suíte de caixa-preta da CLI: ciclo `prompt → check → bundle → record → status → next`, Gate 0 e cache (**5/5 OK**) |
@@ -75,7 +75,7 @@ Ou compile uma ferramenta só: `nim c --mm:orc -d:release -o:bin/corretor-cego s
 ## Estrutura do Repositório
 
 - [`protocolo/`](protocolo/): especificação canônica ([`PROTOCOLO-CEGO.md`](protocolo/PROTOCOLO-CEGO.md)), tese ([`O-PROMPT-VALE-MAIS.md`](protocolo/O-PROMPT-VALE-MAIS.md)), guia de cache ([`CACHE-E-TOKENS.md`](protocolo/CACHE-E-TOKENS.md)) e regra pronta para Cursor ([`cursor-user-rules.txt`](protocolo/cursor-user-rules.txt)).
-- [`casos/`](casos/): suíte fixa de benchmark com 5 casos (`01-csv-resumo`, `02-log-alerta`, `03-buscar-duplicados`, `04-api-tarefas`, `05-pagina-status`), cada um com `pedido-vago.txt` e `pedido-refinado.md` (`100/100`).
+- [`casos/`](casos/): suíte fixa de benchmark com 7 casos (`01-csv-resumo` a `07-roteiro-video-produto`, incluindo automação em Python e roteiro de vídeo sem código), cada um com `pedido-vago.txt` e `pedido-refinado.md` (`100/100`).
 - [`biblioteca/`](biblioteca/): molde reutilizável ([`MODELO.md`](biblioteca/MODELO.md)) e estudo de caso [`uno-com-escada`](biblioteca/uno-com-escada/README.md).
 - [`AGENTS.md`](AGENTS.md), [`GEMINI.md`](GEMINI.md) e [`.cursor/rules/protocolo-cego.mdc`](.cursor/rules/protocolo-cego.mdc): regras ativas para Antigravity, OpenCode e Cursor.
 
@@ -83,7 +83,7 @@ Ou compile uma ferramenta só: `nim c --mm:orc -d:release -o:bin/corretor-cego s
 
 ## Origem e Estudo de Caso (`uno-com-escada`)
 
-O molde original deste protocolo nasceu do experimento [Uno com escada](https://github.com/viktorkav/uno-com-escada) (ViktorKav), no qual o mesmo pedido em [`pedidos/`](pedidos/) foi entregue a três modelos (Fable 5.2, Opus 5.5 e GPT-6.2 Astra) e também implementado em Nim ([`nim/`](nim/)). As pastas [`fable/`](fable/), [`opus/`](opus/), [`astra/`](astra/) e [`nim/`](nim/) foram preservadas intactas como referência histórica do estudo de caso.
+O molde original deste protocolo nasceu do experimento [Uno com escada](https://github.com/viktorkav/uno-com-escada) (ViktorKav), no qual o mesmo pedido em [`pedidos/`](pedidos/) foi entregue a três modelos (Fable 5.2, Opus 5.5 e GPT-6.2 Astra) e também implementado em Nim ([`nim/`](nim/)). As pastas [`fable/`](fable/), [`opus/`](opus/), [`astra/`](astra/) e [`nim/`](nim/) foram preservadas intactas como referência histórica do estudo de caso — o índice em [`estudo-de-caso/`](estudo-de-caso/README.md) explica o que é cada uma e separa o estudo do produto (protocolo + CLI em `protocolo/`, `src/` e `avaliador/`).
 
 ---
 

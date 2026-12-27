@@ -42,7 +42,11 @@ let casos = @[
   CasoTeste(nome: "02-log-alerta (refinado)", caminho: raiz / "casos" / "02-log-alerta" / "pedido-refinado.md", esperaVago: false),
   CasoTeste(nome: "03-buscar-duplicados (refinado)", caminho: raiz / "casos" / "03-buscar-duplicados" / "pedido-refinado.md", esperaVago: false),
   CasoTeste(nome: "04-api-tarefas (refinado)", caminho: raiz / "casos" / "04-api-tarefas" / "pedido-refinado.md", esperaVago: false),
-  CasoTeste(nome: "05-pagina-status (refinado)", caminho: raiz / "casos" / "05-pagina-status" / "pedido-refinado.md", esperaVago: false)
+  CasoTeste(nome: "05-pagina-status (refinado)", caminho: raiz / "casos" / "05-pagina-status" / "pedido-refinado.md", esperaVago: false),
+  CasoTeste(nome: "06-automacao-planilha-python (vago)", caminho: raiz / "casos" / "06-automacao-planilha-python" / "pedido-vago.txt", esperaVago: true),
+  CasoTeste(nome: "06-automacao-planilha-python (refinado)", caminho: raiz / "casos" / "06-automacao-planilha-python" / "pedido-refinado.md", esperaVago: false),
+  CasoTeste(nome: "07-roteiro-video-produto (vago)", caminho: raiz / "casos" / "07-roteiro-video-produto" / "pedido-vago.txt", esperaVago: true),
+  CasoTeste(nome: "07-roteiro-video-produto (refinado)", caminho: raiz / "casos" / "07-roteiro-video-produto" / "pedido-refinado.md", esperaVago: false)
 ]
 
 echo "| Caso | Nota | Est. | Verif. | AntiVag | Metricas | Graves | Medios | Menores | Status |"
