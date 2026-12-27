@@ -59,6 +59,11 @@ with tempfile.TemporaryDirectory() as tmp:
         assert check(text, 2)["refinado"] == text
     check("Tempo >= 100ms\nTempo <= 100 ms")
     check("Tempo >= 100ms\nOutro <= 50 ms")
+    parcial = check("VISAO\nBaixar videos de URL publica retomando interrupcoes sem corromper o arquivo final entregue.\n\nRESTRIÇÕES (P0)\nNunca sobrescrever arquivo existente sem confirmacao explicita do usuario final.\n")
+    assert parcial["refinado"].count("RESTRIÇÕES") == 1, parcial["refinado"]
+    assert parcial["delta"] > 0
+    bom = check("Escreva uma funcao que soma vendas por produto e imprime os 10 maiores. Nunca altere o arquivo original. Deve processar 100 mil linhas usando no maximo 50 MB de memoria. Inclua testes com arquivo vazio e linha malformada. Pronto quando os testes passarem e a saida bater com o exemplo calculado a mao para conferencia final do resultado entregue ao usuario.")
+    assert len(bom["antes"]["sinais_qualidade"]) >= 3, bom["antes"]
     draft = check("Não excluir arquivos.\r\nPreserve os acentos 🐍.")["refinado"]
     assert check(draft)["refinado"] == draft
     print("CLI OK", base["antes"]["nota"], "->", base["depois"]["nota"])

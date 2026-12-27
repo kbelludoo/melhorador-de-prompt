@@ -96,6 +96,16 @@ suite "corretor-cego CLI":
     check nx.code == 0
     check nx.outp.strip().splitLines()[0] == "2"
 
+  test "status aceita veredito APROVADO (masculino) e rejeita REPROVADO":
+    let dir = getTempDir() / "corretor-cego-teste-status"
+    createDir(dir)
+    let rodadas = dir / "rodadas.md"
+    writeFile(rodadas, "| Rodada 1 | APROVADO: 0 graves, 0 medios | abc |\n")
+    check run(["status", "--rodadas", rodadas]).code == 0
+    writeFile(rodadas, "| Rodada 1 | REPROVADO: 1 grave | abc |\n")
+    check run(["status", "--rodadas", rodadas]).code == 1
+    removeDir(dir)
+
   test "status sem rodadas reprova e comando desconhecido sai com 1":
     let vazio = tmpDir / "rodadas-vazio.md"
     if fileExists(vazio): removeFile(vazio)

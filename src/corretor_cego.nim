@@ -240,8 +240,9 @@ proc cmdStatus(o: Opcoes): int =
     return 1
   let ultima = linhas[^1]
   let upper = ultima.toUpperAscii()
-  let aprovada = ("APROVADA" in upper and "REPROVADA" notin upper) or
-                 ("GRAVES=0" in upper.replace(" ", "") and "REPROVADA" notin upper)
+  let reprovada = "REPROVADA" in upper or "REPROVADO" in upper
+  let aprovada = (("APROVADA" in upper or "APROVADO" in upper) and not reprovada) or
+                 ("GRAVES=0" in upper.replace(" ", "") and not reprovada)
   echo ultima
   echo if aprovada: "STATUS: APROVADA (0 graves, nada acima de menor)"
        else: "STATUS: NAO APROVADA — corrija e rode a proxima rodada"

@@ -65,17 +65,34 @@ def candidates(source):
             yield "limites inclusivos", "".join(compact)
     # O molde precisa coincidir por inteiro. Nunca alterar instruções no corpo.
     header = "[VISÃO] Pedido original\n"
-    suffix = ("\n\nPRIORIDADES\nAtenda ao pedido preservando as restrições explícitas.\n"
-              "RESTRIÇÕES (P0)\nNão invente requisitos nem altere o objetivo.\n"
-              "VERIFICAÇÃO\nPara cada requisito, apresente um teste de caixa-preta ou uma evidência observável com resultado esperado e obtido.\n"
-              "PRONTO QUANDO\nCada requisito tiver evidência. Registre pendências sem afirmar conclusão.")
+    suffix = ("\n\nPRIORIDADES (nesta ordem, quando entrarem em conflito)\n"
+              "1. Atenda ao pedido original preservando todas as restrições explícitas e o objetivo declarado.\n"
+              "2. Corretude e previsibilidade antes de desempenho e tamanho.\n"
+              "RESTRIÇÕES (P0 — contratos inegociáveis)\n"
+              "Não invente requisitos, não altere o objetivo e nunca omita pendências ou limites conhecidos da entrega.\n"
+              "ALVO (P1 — máquina e métricas numéricas)\n"
+              "Limites mensuráveis do pedido original, quando existirem, conferidos com valores observados na verificação.\n"
+              "ESCOPO / CENA\n"
+              "Somente o que o pedido original descreve, sem funcionalidades adicionais não solicitadas pelo usuário.\n"
+              "INTERFACES / CONTROLES\n"
+              "Entradas, comandos e saídas como descritos no pedido original, mantendo os formatos combinados.\n"
+              "VERIFICAÇÃO\n"
+              "Para cada requisito, apresente um teste de caixa-preta automatizado ou uma evidência observável e reproduzível do comportamento.\n"
+              "FIXO × VARIÁVEL (para reaproveitar o pedido como molde)\n"
+              "Fixo: protocolo, restrições e critérios de verificação. Variável: dados e valores de cada execução do pedido.\n"
+              "PRONTO QUANDO\n"
+              "Cada requisito tiver evidência de caixa-preta aprovada e nenhum defeito grave ou médio restar; registre pendências sem afirmar conclusão.")
     if source.startswith(header) and source.endswith(suffix):
         body = source[len(header):-len(suffix)]
         yield "molde compacto", (header + body +
-            "\n\nPRIORIDADES\nCumpra o pedido e suas restrições explícitas.\n"
-            "RESTRIÇÕES (P0)\nMantenha o objetivo sem inventar requisitos.\n"
-            "VERIFICAÇÃO\nPor requisito, mostre teste de caixa-preta ou evidência observável com resultado esperado e obtido.\n"
-            "PRONTO QUANDO\nCada requisito tiver evidência. Registre pendências sem declarar conclusão.")
+            "\n\nPRIORIDADES\nCumpra o pedido original, suas restrições explícitas e o objetivo declarado, nesta ordem.\n"
+            "RESTRIÇÕES (P0)\nNão invente requisitos, não altere o objetivo e nunca omita pendências conhecidas.\n"
+            "ALVO (P1)\nLimites mensuráveis do pedido, conferidos com valores observados na verificação final.\n"
+            "ESCOPO / CENA\nSomente o descrito no pedido original, sem funcionalidades adicionais não solicitadas.\n"
+            "INTERFACES / CONTROLES\nEntradas, comandos e saídas como descritos, mantendo os formatos combinados.\n"
+            "VERIFICAÇÃO\nPor requisito, teste de caixa-preta automatizado ou evidência observável e reproduzível.\n"
+            "FIXO × VARIÁVEL\nFixo: protocolo e critérios. Variável: dados de cada execução.\n"
+            "PRONTO QUANDO\nEvidência aprovada por requisito, sem defeito grave ou médio; pendências registradas.")
 
 
 def evaluate(text):
