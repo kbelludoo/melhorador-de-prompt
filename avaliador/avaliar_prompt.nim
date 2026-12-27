@@ -130,8 +130,16 @@ proc countMetrics(lowerText: string, seen: var HashSet[string]): int =
       # Com unidade depois (">= 99,9%") a metrica ja conta pela unidade.
       var u = j
       while u < n and lowerText[u] == ' ': inc u
-      let temUnidade = u < n and (lowerText[u] == '%' or
-        (lowerText[u] >= 'a' and lowerText[u] <= 'z'))
+      # So unidade conhecida suprime; palavra comum ("<= 0 em clone") nao.
+      var temUnidade = u < n and lowerText[u] == '%'
+      if not temUnidade and u < n:
+        for unidade in units:
+          if unidade != "%" and u + unidade.len <= n and
+             lowerText[u ..< u + unidade.len] == unidade and
+             (u + unidade.len == n or
+              isWordBoundaryChar(lowerText[u + unidade.len])):
+            temUnidade = true
+            break
       if j > ini and not temUnidade:
         let key = lowerText[i] & "=" & lowerText[ini..<j]
         if not seen.containsOrIncl(key): inc result
