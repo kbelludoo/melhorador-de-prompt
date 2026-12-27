@@ -31,6 +31,7 @@ task test, "Compila as ferramentas em bin/ e roda as suites (avaliador, cache, C
     ("avaliador/testar_refino.nim", "testar_refino"),
     ("avaliador/testar_otimizacao.nim", "testar_otimizacao"),
     ("avaliador/testar_ab_modelos.nim", "testar_ab_modelos"),
+    ("avaliador/testar_pesquisa.nim", "testar_pesquisa"),
   ]
   for (fonte, nome) in ferramentas:
     exec "nim c --mm:orc -d:release --hints:off --warnings:off -o:bin/" &
@@ -41,3 +42,4 @@ task test, "Compila as ferramentas em bin/ e roda as suites (avaliador, cache, C
   exec "bin/testar_refino" & ext
   exec "bin/testar_otimizacao" & ext
   exec "bin/testar_ab_modelos" & ext
+  exec "bin/testar_pesquisa" & ext

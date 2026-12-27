@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Pesquisa na internet em Nim puro: `corretor-cego pesquisa "<consulta>" [--max N] [--json] [--out arquivo]` busca fontes reais (Bing RSS, sem chave, via curl/wget do sistema) e devolve Markdown numerado com título, URL e trecho, ou JSON. `bundle --pesquisa "<consulta>"` anexa as fontes como evidência adicional no pacote cego. Parser testado sem rede; busca real fora da CI.
+
 ## 0.2.0
 
 - Tudo em Nim: tokens/BPE o200k_base próprio, testes, A/B de modelos e resumo migrados do Python; zero arquivos `.py` e CI sem Python.
