@@ -111,3 +111,13 @@ suite "corretor-cego CLI":
     if fileExists(vazio): removeFile(vazio)
     check run(["status", "--rodadas", vazio]).code == 1
     check run(["comando-que-nao-existe"]).code == 1
+
+  test "check le de stdin e --explain mostra secoes":
+    let refinado = raiz / "casos" / "01-csv-resumo" / "pedido-refinado.md"
+    # execCmdEx com input: readAll de pipe truncava a saida no Windows.
+    let (o, c) = execCmdEx(quoteShell(cli) & " check - --explain",
+                           input = readFile(refinado))
+    check c == 0
+    check "Secoes:" in o
+    check "[x] VISAO" in o
+    check "ancoradas" in o
