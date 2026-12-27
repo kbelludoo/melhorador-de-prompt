@@ -2,19 +2,22 @@ import std/[strutils, unicode, json, sets, sequtils, tables]
 when isMainModule: import std/os
 
 type
-  AvaliacaoResult = object
-    arquivo: string
-    nota: int
-    estrutura: int
-    verificabilidade: int
-    antiVagueza: int
-    metricasCount: int
-    termosVagos: seq[string]
-    graves: seq[string]
-    medios: seq[string]
-    menores: seq[string]
-    cacheHigieneOk: bool
-    cacheAviso: string
+  AvaliacaoResult* = object
+    arquivo*: string
+    nota*: int
+    estrutura*: int
+    verificabilidade*: int
+    antiVagueza*: int
+    metricasCount*: int
+    metricasAncoradas*: int
+    termosVagos*: seq[string]
+    graves*: seq[string]
+    medios*: seq[string]
+    menores*: seq[string]
+    cacheHigieneOk*: bool
+    cacheAviso*: string
+    secoesSemConteudo*: seq[string]
+    placeholdersNaoPreenchidos*: int
 
 proc stripBom(s: string): string =
   if s.startsWith("\xEF\xBB\xBF"):
@@ -113,6 +116,113 @@ proc hasExactWord(text, word: string): bool =
       return true
     start = idx + 1
 
+
+# --- Anti-gaming: secao so pontua com conteudo, metrica so conta ancorada ---
+
+type Secao = tuple[nome, conteudo: string]
+
+proc palavrasSignificativas(texto: string): seq[string] =
+  ## Palavras com 3+ letras (sem pontuacao nas bordas), em minusculas.
+  for bruto in strutils.splitWhitespace(unicode.toLower(texto)):
+    var w = bruto.strip(chars = {'#', '*', '`', '-', ':', ';', ',', '.', '(', ')',
+                                 '[', ']', '"', '\'', '<', '>', '=', '/', '\\'})
+    if w.len >= 3 and not w.allCharsInSet(Digits):
+      result.add(w)
+
+proc unicasSignificativas(texto: string): int =
+  var vistas = initHashSet[string]()
+  for w in palavrasSignificativas(texto):
+    vistas.incl(w)
+  result = vistas.len
+
+proc placeholdersNaoPreenchidos(texto: string): int =
+  ## Conta <...> de molde nao preenchido (com espaco, so letras), sem
+  ## confundir com comparador (<= 30 ms) nem argumento (<caminho>).
+  var i = 0
+  while i < texto.len:
+    if texto[i] == '<' and i + 1 < texto.len and texto[i + 1] != '=':
+      let fim = texto.find('>', i)
+      if fim > i:
+        let dentro = texto[i + 1 ..< fim]
+        if dentro.len >= 3 and ' ' in dentro and
+           dentro.allCharsInSet(Letters + {' ', ',', '/', '-'}):
+          inc result
+        i = fim
+    inc i
+
+proc parseSecoes(raw: string): seq[Secao] =
+  ## Divide o prompt nas secoes do template pelo inicio da linha.
+  ## O texto antes da primeira secao vira a VISAO (ex.: pedidos/01-circuito).
+  const cabecalhos = [
+    ("visao", @["visão", "visao"]),
+    ("prioridades", @["prioridades"]),
+    ("restricoes", @["restrições", "restricoes"]),
+    ("alvo", @["alvo"]),
+    ("escopo", @["escopo", "cena"]),
+    ("interfaces", @["interfaces", "controles"]),
+    ("verificacao", @["verificação", "verificacao"]),
+    ("pronto", @["pronto quando"]),
+    ("entregas", @["entregas"]),
+    ("ambiente", @["ambiente"]),
+    ("fixo", @["fixo"]),
+  ]
+  var atual = "visao"
+  var conteudo = ""
+  for linha in raw.splitLines():
+    let limpa = unicode.toLower(linha.strip().strip(
+      leading = true, trailing = false, chars = {'#', '[', '*', ' '}))
+    var achou = ""
+    var resto = ""
+    for (nome, chaves) in cabecalhos:
+      for chave in chaves:
+        if limpa.startsWith(chave):
+          let depois = if limpa.len > chave.len: limpa[chave.len] else: ' '
+          if depois in {' ', ']', ':', '(', '-', 'x'} or
+             ord(depois) >= 128 or limpa.len == chave.len:
+            achou = nome
+            resto = limpa[chave.len .. ^1].strip(
+              chars = {' ', ']', ':', '-'})
+            break
+      if achou.len > 0: break
+    if achou.len > 0:
+      result.add((atual, conteudo))
+      atual = achou
+      # Conteudo na mesma linha do cabecalho so conta onde o template o usa
+      # (VISAO e PRONTO QUANDO); nos demais e subtitulo/parentese.
+      conteudo = if achou in ["visao", "pronto"]: resto else: ""
+    else:
+      conteudo.add(linha & "\n")
+  result.add((atual, conteudo))
+
+proc conteudoSecao(secoes: seq[Secao], nome: string): string =
+  for (n, c) in secoes:
+    if n == nome:
+      result.add(c & "\n")
+
+proc secaoOk(secoes: seq[Secao], nome: string, minUnicas: int): bool =
+  ## Secao presente, com conteudo proprio minimo e sem molde nao preenchido.
+  let c = conteudoSecao(secoes, nome)
+  c.len > 0 and unicasSignificativas(c) >= minUnicas and
+    placeholdersNaoPreenchidos(c) == 0
+
+proc metricasAncoradas(secoes: seq[Secao]): int =
+  ## Metrica so conta em linha com contexto (>= 3 palavras significativas)
+  ## dentro de ALVO/VERIFICACAO/PRONTO ou com comparador/rotulo de orcamento.
+  ## Numero solto ("10 ms 20 ms 30 ms") nao pontua.
+  const rotulos = ["<=", ">=", "≤", "≥", "máx", "max", "média", "media",
+                   "p99", "limite", "orçamento", "orcamento", "até", "ate ",
+                   "acima de", "abaixo de", "no máximo", "no maximo", "menos de",
+                   "pelo menos", "dentro de", "em até", "em ate"]
+  var seen = initHashSet[string]()
+  for (nome, conteudo) in secoes:
+    for linha in conteudo.splitLines():
+      let lower = unicode.toLower(linha)
+      let n = countMetrics(lower, seen)
+      if n == 0: continue
+      if unicasSignificativas(linha) < 3: continue
+      if nome in ["alvo", "verificacao", "pronto"] or containsAny(lower, rotulos):
+        result += n
+
 proc relevant(text: string): string =
   for line in text.splitLines:
     let clean = strutils.strip(line, chars = {' ', '\t', '-', '*', '#'})
@@ -157,41 +267,60 @@ proc conflicts(text: string): seq[string] =
 proc analyze(raw: string, path = ""): AvaliacaoResult =
   let lower = unicode.toLower(raw)
   let lowerNoQuotes = unicode.toLower(stripQuotedAndCode(raw))
-
   let active = relevant(lowerNoQuotes)
-  let words = strutils.splitWhitespace(active).len
-  var seen = initHashSet[string]()
-  let metrics = countMetrics(active, seen)
   let problems = conflicts(active)
+  let secoes = parseSecoes(active)
+  var seenTotal = initHashSet[string]()
+  let metricasTotal = countMetrics(active, seenTotal)
+  let metrics = metricasAncoradas(secoes)
+  let placeholders = placeholdersNaoPreenchidos(active)
 
-  # 1. Estrutura (40 pts)
+  # 1. Estrutura (40 pts) — presenca da secao nao basta: exige conteudo
+  # proprio minimo e nenhum placeholder de molde nao preenchido nela.
   var estrutura = 0
-  let hasVisao = (words >= 25) or containsAny(lower, ["visão", "visao"])
+  var secoesSemConteudo: seq[string] = @[]
+
+  let hasVisao = secaoOk(secoes, "visao", 10)
   if hasVisao: estrutura += 5
+  else: secoesSemConteudo.add("VISAO")
 
-  let hasPrioridades = containsAny(lower, ["prioridades"])
+  let hasPrioridades = secaoOk(secoes, "prioridades", 6)
   if hasPrioridades: estrutura += 6
+  else: secoesSemConteudo.add("PRIORIDADES")
 
-  let hasRestricoes = containsAny(lower, ["restrições", "restricoes", "p0"])
-  let hasNegativo = containsAny(lower, ["sem ", "nenhum", "nenhuma", "zero ", "não ", "nao ", "proibid", "nunca"])
-  let hasP0Neg = hasRestricoes and hasNegativo
+  let restricoesTxt = unicode.toLower(conteudoSecao(secoes, "restricoes"))
+  let hasNegativo = containsAny(restricoesTxt, ["sem ", "nenhum", "nenhuma",
+    "zero ", "não ", "nao ", "proibid", "nunca"])
+  let hasP0Neg = secaoOk(secoes, "restricoes", 8) and hasNegativo
   if hasP0Neg: estrutura += 8
+  else: secoesSemConteudo.add("RESTRICOES (P0)")
 
-  let hasAlvo = containsAny(lower, ["alvo", "p1"])
-  if hasAlvo and metrics >= 1: estrutura += 6
+  let alvoTxt = conteudoSecao(secoes, "alvo")
+  let hasAlvo = secaoOk(secoes, "alvo", 5) and
+                metricasAncoradas(@[("alvo", alvoTxt)]) >= 1
+  if hasAlvo: estrutura += 6
+  else: secoesSemConteudo.add("ALVO (P1)")
 
-  let hasEscopo = containsAny(lower, ["escopo", "cena"])
-  let hasInterfaces = containsAny(lower, ["interfaces", "controles"])
+  let hasEscopo = secaoOk(secoes, "escopo", 6)
+  let hasInterfaces = secaoOk(secoes, "interfaces", 6)
   if hasEscopo and hasInterfaces: estrutura += 5
+  if not hasEscopo: secoesSemConteudo.add("ESCOPO/CENA")
+  if not hasInterfaces: secoesSemConteudo.add("INTERFACES/CONTROLES")
 
-  let hasVerificacao = containsAny(lower, ["verificação", "verificacao"])
-  let hasPronto = containsAny(lower, ["pronto quando"])
+  let hasVerificacao = secaoOk(secoes, "verificacao", 10)
+  let hasPronto = secaoOk(secoes, "pronto", 5)
   if hasVerificacao and hasPronto: estrutura += 6
+  if not hasVerificacao: secoesSemConteudo.add("VERIFICACAO")
+  if not hasPronto: secoesSemConteudo.add("PRONTO QUANDO")
 
-  let hasFixoVar = containsAny(lower, ["fixo"]) and containsAny(lower, ["variável", "variavel"])
+  let fixoTxt = unicode.toLower(conteudoSecao(secoes, "fixo"))
+  let hasFixoVar = secaoOk(secoes, "fixo", 5) and
+                   containsAny(fixoTxt, ["variável", "variavel"])
   if hasFixoVar: estrutura += 4
+  else: secoesSemConteudo.add("FIXO x VARIAVEL")
 
-  # 2. Verificabilidade (35 pts)
+  # 2. Verificabilidade (35 pts) — metricas ancoradas e criterios dentro
+  # das secoes certas, nao palavras soltas em qualquer lugar do texto.
   var verif = 0
   if metrics >= 5:
     verif += 15
@@ -200,13 +329,18 @@ proc analyze(raw: string, path = ""): AvaliacaoResult =
   elif metrics >= 1:
     verif += 5
 
-  let hasCriterioParada = containsAny(lower, ["grave", "crític", "critic", "menor", "rodadas", "passarem"])
+  let prontoVerifTxt = unicode.toLower(
+    conteudoSecao(secoes, "pronto") & conteudoSecao(secoes, "verificacao"))
+  let hasCriterioParada = (hasPronto or hasVerificacao) and
+    containsAny(prontoVerifTxt, ["grave", "crític", "critic", "menor",
+                                 "rodadas", "passarem"])
   if hasCriterioParada: verif += 10
 
-  let hasCaixaPreta = containsAny(lower, [
-    "caixa-preta", "teste automatizado", "unittest", "exit code",
-    "código de saída", "codigo de saida", "--input", "volta roteirizada",
-    "teste unitário", "teste unitario"
+  let verificacaoTxt = unicode.toLower(conteudoSecao(secoes, "verificacao"))
+  let hasCaixaPreta = hasVerificacao and containsAny(verificacaoTxt, [
+    "caixa-preta", "teste automatizado", "testes automatizados", "unittest",
+    "exit code", "código de saída", "codigo de saida", "--input",
+    "volta roteirizada", "teste unitário", "teste unitario"
   ])
   if hasCaixaPreta: verif += 10
 
@@ -243,7 +377,18 @@ proc analyze(raw: string, path = ""): AvaliacaoResult =
   var antiVag = 25 - (foundVague.len * penaltyPerTerm)
   if antiVag < 0: antiVag = 0
 
+  # Anti-gaming: molde nao preenchido e texto repetitivo nao pontuam.
+  let palavras = palavrasSignificativas(raw)
+  let repetitivo = palavras.len >= 30 and
+    float(unicasSignificativas(raw)) / float(palavras.len) < 0.35
+  if repetitivo:
+    antiVag = max(0, antiVag - 10)
+
   var total = estrutura + verif + antiVag - min(20, problems.len * 10)
+  if placeholders >= 3:
+    total -= 15
+  elif placeholders >= 1:
+    total -= 5
   if raw.len > 12288:
     total -= 5
   if total > 100: total = 100
@@ -258,23 +403,33 @@ proc analyze(raw: string, path = ""): AvaliacaoResult =
     medios.add("Prompt excede 12 KB (risco de inchaço e perda de foco)")
 
   if not hasP0Neg:
-    graves.add("Faltou RESTRIÇÕES (P0) com cláusula negativa")
+    graves.add("Faltou RESTRIÇÕES (P0) com conteudo e cláusula negativa")
   if not (hasVerificacao and hasPronto):
-    graves.add("Faltou VERIFICAÇÃO ou PRONTO QUANDO")
+    graves.add("Faltou VERIFICAÇÃO ou PRONTO QUANDO com conteudo proprio")
   if metrics == 0:
-    graves.add("Zero métricas numéricas objetivas")
+    graves.add("Zero métricas ancoradas (numero com contexto em ALVO/VERIFICACAO/PRONTO ou com comparador)")
+
+  if placeholders >= 3:
+    graves.add("Molde nao preenchido: " & $placeholders &
+               " placeholders <...> aguardando conteudo")
+  elif placeholders >= 1:
+    medios.add("Placeholder <...> nao preenchido (" & $placeholders & ")")
+  if repetitivo:
+    medios.add("Texto repetitivo: poucas palavras unicas para o tamanho (enchimento)")
+  if secoesSemConteudo.len >= 4:
+    medios.add("Secoes sem conteudo proprio: " & secoesSemConteudo.join(", "))
 
   if not hasPrioridades:
-    medios.add("Faltou seção PRIORIDADES")
+    medios.add("Faltou seção PRIORIDADES (ou sem conteudo proprio)")
   if not hasFixoVar:
-    medios.add("Faltou seção FIXO × VARIÁVEL")
+    medios.add("Faltou seção FIXO × VARIÁVEL (ou sem conteudo proprio)")
   if foundVague.len > 0 and metrics < 2:
     medios.add("Termos vagos sem métricas numéricas de apoio")
 
-  if not containsAny(lower, ["ambiente"]):
-    menores.add("Faltou seção AMBIENTE")
+  if not secaoOk(secoes, "ambiente", 4):
+    menores.add("Faltou seção AMBIENTE com conteudo")
   if metrics > 0 and metrics < 3:
-    menores.add("Menos de 3 métricas numéricas")
+    menores.add("Menos de 3 métricas ancoradas")
 
   # Diagnostico de higiene de cache (verifica se os primeiros 200 chars contem timestamp/rodada variavel)
   let headLim = min(lower.len, 200)
@@ -300,13 +455,16 @@ proc analyze(raw: string, path = ""): AvaliacaoResult =
     estrutura: estrutura,
     verificabilidade: verif,
     antiVagueza: antiVag,
-    metricasCount: metrics,
+    metricasCount: metricasTotal,
+    metricasAncoradas: metrics,
     termosVagos: foundVague.toSeq(),
     graves: graves,
     medios: medios,
     menores: menores,
     cacheHigieneOk: cacheOk,
-    cacheAviso: cacheMsg
+    cacheAviso: cacheMsg,
+    secoesSemConteudo: secoesSemConteudo,
+    placeholdersNaoPreenchidos: placeholders
   )
 
 proc evaluatePrompt*(path: string): AvaliacaoResult =
@@ -315,9 +473,12 @@ proc evaluatePrompt*(path: string): AvaliacaoResult =
 proc report(res: AvaliacaoResult): JsonNode =
   %*{"arquivo":res.arquivo, "nota":res.nota, "estrutura":res.estrutura,
      "verificabilidade":res.verificabilidade, "anti_vagueza":res.antiVagueza,
-     "metricas_count":res.metricasCount, "termos_vagos":res.termosVagos,
+     "metricas_count":res.metricasCount, "metricas_ancoradas":res.metricasAncoradas,
+     "termos_vagos":res.termosVagos,
      "graves":res.graves, "medios":res.medios, "menores":res.menores,
-     "cache_higiene_ok":res.cacheHigieneOk, "cache_aviso":res.cacheAviso}
+     "cache_higiene_ok":res.cacheHigieneOk, "cache_aviso":res.cacheAviso,
+     "secoes_sem_conteudo":res.secoesSemConteudo,
+     "placeholders_nao_preenchidos":res.placeholdersNaoPreenchidos}
 
 proc refine*(raw: string): JsonNode =
   if strutils.strip(raw).len == 0 or validateUtf8(raw) != -1:
@@ -327,10 +488,12 @@ proc refine*(raw: string): JsonNode =
   let header = "[VISÃO] Pedido original\n"
   var draft = raw
   if not raw.startsWith(header) and issues.len == 0 and before.nota < 100:
-    draft = header & raw & "\n\nPRIORIDADES\nAtenda ao pedido preservando as restrições explícitas.\n" &
-      "RESTRIÇÕES (P0)\nNão invente requisitos nem altere o objetivo.\n" &
-      "VERIFICAÇÃO\nPara cada requisito, apresente um teste de caixa-preta ou uma evidência observável.\n" &
-      "PRONTO QUANDO\nCada requisito tiver evidência. Registre pendências sem afirmar conclusão."
+    draft = header & raw & "\n\nPRIORIDADES\n1. Atenda ao pedido original preservando todas as restrições explícitas e o objetivo declarado.\n2. Corretude e previsibilidade antes de desempenho e tamanho.\n" &
+      "RESTRIÇÕES (P0)\nNão invente requisitos, não altere o objetivo e nunca omita pendências ou limites conhecidos da entrega.\n" &
+      "ESCOPO / CENA\nSomente o que o pedido original descreve, sem funcionalidades adicionais não solicitadas pelo usuário.\n" &
+      "INTERFACES / CONTROLES\nEntradas, comandos e saídas exatamente como descritos no pedido original, sem mudar formatos combinados.\n" &
+      "VERIFICAÇÃO\nPara cada requisito, apresente um teste de caixa-preta automatizado ou uma evidência observável e reproduzível do comportamento.\n" &
+      "PRONTO QUANDO\nCada requisito tiver evidência de caixa-preta aprovada e nenhum defeito grave restar; registre pendências sem afirmar conclusão."
     if before.termosVagos.len > 0:
       draft.add("\nAntes de executar, confirme o significado de: " & before.termosVagos.join(", ") & ".")
     if before.metricasCount > 0:
@@ -397,7 +560,7 @@ when isMainModule:
     echo "Nota: ", res.nota, "/100 (Estrutura=", res.estrutura,
          "/40, Verificabilidade=", res.verificabilidade,
          "/35, Anti-vagueza=", res.antiVagueza, "/25)"
-    echo "Metricas numericas: ", res.metricasCount,
+    echo "Metricas ancoradas: ", res.metricasAncoradas,
          " | Termos vagos: ", (if res.termosVagos.len == 0: "nenhum" else: res.termosVagos.join(", "))
     echo "Cache higiene: ", res.cacheAviso
     echo "Defeitos -> Graves: ", res.graves.len, ", Medios: ", res.medios.len, ", Menores: ", res.menores.len

@@ -48,6 +48,85 @@ proc commonPrefixLen(a, b: string): int =
 proc estimateTokens(bytesLen: int): int =
   int(ceil(float(bytesLen) / 4.0))
 
+type
+  PacoteResult* = object
+    prefix*: string
+    fullDoc*: string
+    prefixBytes*: int
+    prefixSha1*: string
+    auditKey*: string
+    prefixTokensEst*: int
+    cacheEligible*: bool
+    totalBytes*: int
+    totalTokensEst*: int
+
+proc montarPacote*(pedidoPath, evidenciaPath: string, rodada, maxEvid: int): PacoteResult =
+  ## Nucleo reutilizavel (CLI corretor-cego e montar_pacote_cego): monta o
+  ## pacote FIXO -> VARIAVEL e devolve hashes/metricas, sem imprimir nem sair.
+  if pedidoPath.len == 0 or not fileExists(pedidoPath):
+    raise newException(ValueError, "Arquivo --pedido nao encontrado: " & pedidoPath)
+  if evidenciaPath.len == 0 or not fileExists(evidenciaPath):
+    raise newException(ValueError, "Arquivo --evidencia nao encontrado: " & evidenciaPath)
+  if rodada < 1:
+    raise newException(ValueError, "--rodada deve ser um inteiro >= 1")
+  if maxEvid < 128:
+    raise newException(ValueError, "--max-evidencia deve ser >= 128")
+
+  let pedidoNorm = normEol(stripBom(readFile(pedidoPath))).strip(leading = false, trailing = true)
+  let evidRaw = normEol(stripBom(readFile(evidenciaPath))).strip(leading = false, trailing = true)
+  let evidComp = truncateEvidence(evidRaw, maxEvid)
+
+  let bloco2 = "## Especificacao Fixa do Projeto (Bloco 2 - Cacheavel)\n\n" & pedidoNorm
+  let prefix = normEol(Bloco1Fixo) & "\n\n" & bloco2 & "\n\n" & Delimiter & "\n"
+  let fullDoc = prefix & &"Rodada: {rodada}\n\n" & evidComp & "\n"
+
+  let prefixSha1 = toLowerAscii($secureHash(prefix))
+  let evidSha1 = toLowerAscii($secureHash(evidComp))
+  result = PacoteResult(
+    prefix: prefix,
+    fullDoc: fullDoc,
+    prefixBytes: prefix.len,
+    prefixSha1: prefixSha1,
+    auditKey: toLowerAscii($secureHash(prefixSha1 & ":" & evidSha1)),
+    prefixTokensEst: estimateTokens(prefix.len),
+    cacheEligible: estimateTokens(prefix.len) >= 1024,
+    totalBytes: fullDoc.len,
+    totalTokensEst: estimateTokens(fullDoc.len)
+  )
+
+proc buscarVeredito*(cacheDbPath, auditKey: string): string =
+  ## Devolve o veredito salvo para a chave, ou "" se nao houver (Nivel 0).
+  if cacheDbPath.len == 0 or not fileExists(cacheDbPath):
+    return ""
+  for line in readFile(cacheDbPath).splitLines():
+    let t = line.strip()
+    if t.len == 0: continue
+    try:
+      let j = parseJson(t)
+      if j{"key"}.getStr() == auditKey:
+        return j{"veredito"}.getStr()
+    except CatchableError:
+      discard
+  return ""
+
+proc registrarVeredito*(cacheDbPath: string, pacote: PacoteResult,
+                        veredito: string): bool =
+  ## Grava o veredito no cache JSONL se a chave ainda nao existir.
+  ## Devolve true se gravou, false se ja existia.
+  if buscarVeredito(cacheDbPath, pacote.auditKey).len > 0:
+    return false
+  if parentDir(cacheDbPath).len > 0:
+    createDir(parentDir(cacheDbPath))
+  let entry = $(%*{
+    "key": pacote.auditKey,
+    "prefix_sha1": pacote.prefixSha1,
+    "veredito": veredito
+  })
+  let f = open(cacheDbPath, fmAppend)
+  f.writeLine(entry)
+  f.close()
+  return true
+
 proc printHelp() =
   echo """Uso:
   montar_pacote_cego --pedido <arquivo> --evidencia <arquivo> --rodada <N> [opcoes]
@@ -160,96 +239,45 @@ when isMainModule:
       stderr.writeLine("GATE_FAIL: corrija falhas deterministicas antes de acionar o critico cego.")
       quit(2)
 
-    if pedidoPath.len == 0 or not fileExists(pedidoPath):
-      raise newException(ValueError, "Arquivo --pedido nao encontrado: " & pedidoPath)
-    if evidenciaPath.len == 0 or not fileExists(evidenciaPath):
-      raise newException(ValueError, "Arquivo --evidencia nao encontrado: " & evidenciaPath)
-    if rodada < 1:
-      raise newException(ValueError, "--rodada deve ser um inteiro >= 1")
-    if maxEvid < 128:
-      raise newException(ValueError, "--max-evidencia deve ser >= 128")
-
-    let pedidoNorm = normEol(stripBom(readFile(pedidoPath))).strip(leading = false, trailing = true)
-    let evidRaw = normEol(stripBom(readFile(evidenciaPath))).strip(leading = false, trailing = true)
-    let evidComp = truncateEvidence(evidRaw, maxEvid)
-
-    let bloco2 = "## Especificacao Fixa do Projeto (Bloco 2 - Cacheavel)\n\n" & pedidoNorm
-    let prefix = normEol(Bloco1Fixo) & "\n\n" & bloco2 & "\n\n" & Delimiter & "\n"
-    let fullDoc = prefix & &"Rodada: {rodada}\n\n" & evidComp & "\n"
-
-    let prefixBytes = prefix.len
-    let prefixSha1 = toLowerAscii($secureHash(prefix))
-    let evidSha1 = toLowerAscii($secureHash(evidComp))
-    let auditKey = toLowerAscii($secureHash(prefixSha1 & ":" & evidSha1))
-    let prefixTokensEst = estimateTokens(prefixBytes)
-    let cacheEligible = prefixTokensEst >= 1024
-    let totalBytes = fullDoc.len
-    let totalTokensEst = estimateTokens(totalBytes)
+    let pacote = montarPacote(pedidoPath, evidenciaPath, rodada, maxEvid)
+    let fullDoc = pacote.fullDoc
+    let prefixBytes = pacote.prefixBytes
+    let prefixSha1 = pacote.prefixSha1
+    let auditKey = pacote.auditKey
+    let prefixTokensEst = pacote.prefixTokensEst
+    let cacheEligible = pacote.cacheEligible
+    let totalBytes = pacote.totalBytes
+    let totalTokensEst = pacote.totalTokensEst
 
     if hasRecordVeredito:
       if cacheDbPath.len == 0:
         raise newException(ValueError, "--record-veredito exige --cache-db <arquivo.jsonl>")
-      if parentDir(cacheDbPath).len > 0:
-        createDir(parentDir(cacheDbPath))
-      var alreadyExists = false
-      if fileExists(cacheDbPath):
-        for line in readFile(cacheDbPath).splitLines():
-          let t = line.strip()
-          if t.len == 0: continue
-          try:
-            let j = parseJson(t)
-            if j{"key"}.getStr() == auditKey:
-              alreadyExists = true
-              break
-          except CatchableError:
-            discard
-      if not alreadyExists:
-        let entry = $(%*{
-          "key": auditKey,
-          "prefix_sha1": prefixSha1,
-          "veredito": recordVeredito
-        })
-        let f = open(cacheDbPath, fmAppend)
-        f.writeLine(entry)
-        f.close()
+      let recorded = registrarVeredito(cacheDbPath, pacote, recordVeredito)
       if jsonStats:
-        echo $(%*{"recorded": not alreadyExists, "audit_key": auditKey, "prefix_sha1": prefixSha1})
+        echo $(%*{"recorded": recorded, "audit_key": auditKey, "prefix_sha1": prefixSha1})
       else:
         echo &"CACHE_LOCAL_RECORDED: key={auditKey}"
       quit(0)
 
-    if cacheDbPath.len > 0 and fileExists(cacheDbPath):
-      var foundHit = false
-      var savedVeredito = ""
-      for line in readFile(cacheDbPath).splitLines():
-        let t = line.strip()
-        if t.len == 0: continue
-        try:
-          let j = parseJson(t)
-          if j{"key"}.getStr() == auditKey:
-            foundHit = true
-            savedVeredito = j{"veredito"}.getStr()
-            break
-        except CatchableError:
-          discard
-      if foundHit:
-        if jsonStats:
-          echo $(%*{
-            "prefix_bytes": prefixBytes,
-            "prefix_sha1": prefixSha1,
-            "prefix_tokens_est": prefixTokensEst,
-            "cache_eligible": cacheEligible,
-            "total_bytes": totalBytes,
-            "total_tokens_est": totalTokensEst,
-            "common_prefix_bytes": prefixBytes,
-            "cache_hit_pct": 100.0,
-            "audit_key": auditKey,
-            "local_cache_hit": true,
-            "veredito_cache": savedVeredito
-          })
-        else:
-          echo "CACHE_LOCAL_HIT: " & savedVeredito
-        quit(3)
+    let savedVeredito = buscarVeredito(cacheDbPath, auditKey)
+    if savedVeredito.len > 0:
+      if jsonStats:
+        echo $(%*{
+          "prefix_bytes": prefixBytes,
+          "prefix_sha1": prefixSha1,
+          "prefix_tokens_est": prefixTokensEst,
+          "cache_eligible": cacheEligible,
+          "total_bytes": totalBytes,
+          "total_tokens_est": totalTokensEst,
+          "common_prefix_bytes": prefixBytes,
+          "cache_hit_pct": 100.0,
+          "audit_key": auditKey,
+          "local_cache_hit": true,
+          "veredito_cache": savedVeredito
+        })
+      else:
+        echo "CACHE_LOCAL_HIT: " & savedVeredito
+      quit(3)
 
     if outPath.len > 0:
       if parentDir(outPath).len > 0:

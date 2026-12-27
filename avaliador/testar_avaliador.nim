@@ -6,12 +6,31 @@ type
     caminho: string
     esperaVago: bool
 
-let avaliadorExe = getAppDir() / "avaliar_prompt.exe"
-if not fileExists(avaliadorExe):
-  stderr.writeLine("Erro: avaliador_prompt.exe nao encontrado em " & avaliadorExe)
-  quit(1)
+proc acharRaiz(): string =
+  ## Raiz do repo sem depender de onde o binario de teste foi compilado.
+  for cand in [parentDir(parentDir(currentSourcePath())),
+               parentDir(getAppDir()), getAppDir(), getCurrentDir()]:
+    if dirExists(cand / "casos"):
+      return cand
+  return parentDir(parentDir(currentSourcePath()))
 
-let raiz = parentDir(getAppDir())
+proc acharExe(nome, envVar, raiz: string): string =
+  ## Aceita binario com ou sem .exe, em bin/, avaliador/ ou ao lado do teste.
+  let doEnv = getEnv(envVar)
+  if doEnv.len > 0 and fileExists(doEnv):
+    return doEnv
+  for dir in [getAppDir(), raiz / "bin", raiz / "avaliador", raiz]:
+    for ext in ["", ".exe"]:
+      let cand = dir / (nome & ext)
+      if fileExists(cand):
+        return cand
+  return ""
+
+let raiz = acharRaiz()
+let avaliadorExe = acharExe("avaliar_prompt", "AVALIADOR_EXE", raiz)
+if avaliadorExe.len == 0:
+  stderr.writeLine("Erro: avaliar_prompt nao encontrado (compile com `nimble test` ou defina AVALIADOR_EXE)")
+  quit(1)
 let casos = @[
   CasoTeste(nome: "01-csv-resumo (vago)", caminho: raiz / "casos" / "01-csv-resumo" / "pedido-vago.txt", esperaVago: true),
   CasoTeste(nome: "02-log-alerta (vago)", caminho: raiz / "casos" / "02-log-alerta" / "pedido-vago.txt", esperaVago: true),
@@ -23,7 +42,11 @@ let casos = @[
   CasoTeste(nome: "02-log-alerta (refinado)", caminho: raiz / "casos" / "02-log-alerta" / "pedido-refinado.md", esperaVago: false),
   CasoTeste(nome: "03-buscar-duplicados (refinado)", caminho: raiz / "casos" / "03-buscar-duplicados" / "pedido-refinado.md", esperaVago: false),
   CasoTeste(nome: "04-api-tarefas (refinado)", caminho: raiz / "casos" / "04-api-tarefas" / "pedido-refinado.md", esperaVago: false),
-  CasoTeste(nome: "05-pagina-status (refinado)", caminho: raiz / "casos" / "05-pagina-status" / "pedido-refinado.md", esperaVago: false)
+  CasoTeste(nome: "05-pagina-status (refinado)", caminho: raiz / "casos" / "05-pagina-status" / "pedido-refinado.md", esperaVago: false),
+  CasoTeste(nome: "06-automacao-planilha-python (vago)", caminho: raiz / "casos" / "06-automacao-planilha-python" / "pedido-vago.txt", esperaVago: true),
+  CasoTeste(nome: "06-automacao-planilha-python (refinado)", caminho: raiz / "casos" / "06-automacao-planilha-python" / "pedido-refinado.md", esperaVago: false),
+  CasoTeste(nome: "07-roteiro-video-produto (vago)", caminho: raiz / "casos" / "07-roteiro-video-produto" / "pedido-vago.txt", esperaVago: true),
+  CasoTeste(nome: "07-roteiro-video-produto (refinado)", caminho: raiz / "casos" / "07-roteiro-video-produto" / "pedido-refinado.md", esperaVago: false)
 ]
 
 echo "| Caso | Nota | Est. | Verif. | AntiVag | Metricas | Graves | Medios | Menores | Status |"
@@ -58,6 +81,55 @@ for c in casos:
 
   let status = if ok: "OK" else: "FALHA"
   echo &"| {c.nome} | {nota} | {est} | {verif} | {anti} | {met} | {g} | {m} | {mn} | {status} |"
+
+# --- Anti-gaming: armadilhas que antes tiravam 100/100 ---
+let tmpDir = getTempDir() / "corretor-cego-test-avaliador"
+createDir(tmpDir)
+
+proc notaDe(nome, conteudo: string): tuple[nota, graves: int] =
+  let caminho = tmpDir / nome
+  writeFile(caminho, conteudo)
+  let (outp, code) = execCmdEx(quoteShell(avaliadorExe) & " " &
+                               quoteShell(caminho) & " --json")
+  if code != 0:
+    stderr.writeLine("Falha no avaliador em " & nome & ": " & outp)
+    quit(1)
+  let j = parseJson(outp)
+  (j["nota"].getInt(), j["graves"].len)
+
+let gaming = notaDe("gaming.md", """
+VISAO bla bla bla bla bla bla bla bla bla bla bla bla bla bla bla bla
+PRIORIDADES nada
+RESTRICOES P0 nunca sem nenhum zero proibido nao
+ALVO P1 10 ms 20 ms 30 ms 40 kb 50 % 60 hz
+ESCOPO CENA INTERFACES CONTROLES
+VERIFICACAO caixa-preta teste automatizado unittest
+PRONTO QUANDO grave menor rodadas passarem
+AMBIENTE FIXO VARIAVEL
+""")
+echo &"| gaming (secoes vazias + numeros soltos) | {gaming.nota} | graves={gaming.graves} | " &
+     (if gaming.nota < 50 and gaming.graves > 0: "OK" else: "FALHA")
+if gaming.nota >= 50 or gaming.graves == 0: falhou = true
+
+let molde = notaDe("molde.md", """
+[VISAO] <descreva o produto aqui com detalhes>
+PRIORIDADES
+1. <requisito mais importante do projeto>
+RESTRICOES (P0)
+- <o que nunca pode quebrar aqui>
+ALVO (P1)
+- Orcamento: media <= <valor em ms aqui>
+VERIFICACAO
+- Caixa-preta: <testes que exercitam cada entrada>
+PRONTO QUANDO
+- <criterio de parada bem definido>
+FIXO x VARIAVEL
+- Fixo: <estrutura fixa do molde>
+- Variavel: <parte variavel do molde>
+""")
+echo &"| molde nao preenchido (placeholders) | {molde.nota} | graves={molde.graves} | " &
+     (if molde.nota < 50 and molde.graves > 0: "OK" else: "FALHA")
+if molde.nota >= 50 or molde.graves == 0: falhou = true
 
 if falhou:
   stderr.writeLine("ERRO: Um ou mais criterios do avaliador estatico falharam.")

@@ -1,9 +1,27 @@
 import std/[unittest, os, osproc, json, strutils, sha1]
 
-let raiz = parentDir(getAppDir())
-let montarExe = getAppDir() / "montar_pacote_cego.exe"
+proc acharRaiz(): string =
+  for cand in [parentDir(parentDir(currentSourcePath())),
+               parentDir(getAppDir()), getAppDir(), getCurrentDir()]:
+    if dirExists(cand / "casos"):
+      return cand
+  return parentDir(parentDir(currentSourcePath()))
+
+proc acharExe(nome, envVar, raiz: string): string =
+  let doEnv = getEnv(envVar)
+  if doEnv.len > 0 and fileExists(doEnv):
+    return doEnv
+  for dir in [getAppDir(), raiz / "bin", raiz / "avaliador", raiz]:
+    for ext in ["", ".exe"]:
+      let cand = dir / (nome & ext)
+      if fileExists(cand):
+        return cand
+  return ""
+
+let raiz = acharRaiz()
+let montarExe = acharExe("montar_pacote_cego", "MONTAR_EXE", raiz)
 let pedidoRef = raiz / "casos" / "01-csv-resumo" / "pedido-refinado.md"
-let tmpDir = raiz / "trabalho" / "cache-bench" / "test_tmp"
+let tmpDir = getTempDir() / "corretor-cego-test-cache"
 
 proc runMontar(args: openArray[string]): tuple[outp: string, code: int] =
   var cmd = quoteShell(montarExe)
