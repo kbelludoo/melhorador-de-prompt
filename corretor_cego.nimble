@@ -14,7 +14,7 @@ requires "nim >= 2.2.0"
 
 # Tasks
 
-task test, "Compila as ferramentas em bin/ e roda as 3 suites (avaliador, cache, CLI)":
+task test, "Compila as ferramentas em bin/ e roda as suites (avaliador, cache, CLI, refino, otimizacao, A/B)":
   let ext = when defined(windows): ".exe" else: ""
   mkDir("bin")
   let ferramentas = [
@@ -24,6 +24,13 @@ task test, "Compila as ferramentas em bin/ e roda as 3 suites (avaliador, cache,
     ("avaliador/testar_avaliador.nim", "testar_avaliador"),
     ("avaliador/testar_cache.nim", "testar_cache"),
     ("avaliador/testar_cli.nim", "testar_cli"),
+    ("avaliador/web.nim", "web"),
+    ("avaliador/tokens.nim", "tokens"),
+    ("avaliador/resumir_ab.nim", "resumir_ab"),
+    ("avaliador/ab_modelos.nim", "ab_modelos"),
+    ("avaliador/testar_refino.nim", "testar_refino"),
+    ("avaliador/testar_otimizacao.nim", "testar_otimizacao"),
+    ("avaliador/testar_ab_modelos.nim", "testar_ab_modelos"),
   ]
   for (fonte, nome) in ferramentas:
     exec "nim c --mm:orc -d:release --hints:off --warnings:off -o:bin/" &
@@ -31,3 +38,6 @@ task test, "Compila as ferramentas em bin/ e roda as 3 suites (avaliador, cache,
   exec "bin/testar_avaliador" & ext
   exec "bin/testar_cache" & ext
   exec "bin/testar_cli" & ext
+  exec "bin/testar_refino" & ext
+  exec "bin/testar_otimizacao" & ext
+  exec "bin/testar_ab_modelos" & ext

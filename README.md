@@ -6,16 +6,14 @@
 
 Use **Otimizar tokens** para encurtar um pedido existente. **Refinar pedido** acrescenta critérios e pode aumentar o texto. Os dois modos mantêm o arquivo de entrada intacto.
 
-No PowerShell, na raiz do projeto, compile os programas e prepare o tokenizador opcional.
+No PowerShell, na raiz do projeto, compile os programas (tudo em Nim, zero dependências).
 
 ```powershell
 nim c --mm:orc -d:release avaliador/avaliar_prompt.nim
+nim c --mm:orc -d:release avaliador/tokens.nim
 nim c --mm:orc -d:release avaliador/web.nim
-python -m venv trabalho/tokens
-$py = (Resolve-Path trabalho/tokens/Scripts/python.exe).Path
-& $py -m pip install tiktoken==0.14.0
-& $py avaliador/tokens.py casos/01-csv-resumo/pedido-refinado.md --otimizar
-./avaliador/web.exe 18768 $py
+./avaliador/tokens.exe casos/01-csv-resumo/pedido-refinado.md --otimizar
+./avaliador/web.exe 18768
 ```
 
 Abra [a interface local](http://127.0.0.1:18768/). O tokenizador pode baixar o vocabulário no primeiro uso. O texto fica local. A CLI devolve em JSON o texto em `refinado`, as notas e as contagens. A economia considera só o texto do pedido. Para usar o resultado em outro modelo, envie apenas o campo `refinado`.

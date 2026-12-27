@@ -40,17 +40,13 @@ O processamento da CLI é local. Ao usar um agente externo, considere como o edi
 
 ## Tokens e testes
 
-O comparador opcional usa Python e tiktoken. A primeira execução pode baixar o vocabulário. As contagens são do texto em o200k_base, sem mensagens de sistema, cache ou cobrança do provedor. Economia negativa significa aumento. Para comparar com outro texto, passe o segundo arquivo. Verifique a equivalência de conteúdo separadamente.
+O comparador é Nim puro (`avaliador/tokens.nim`, BPE o200k_base próprio). A primeira execução baixa o vocabulário público e guarda em cache local. As contagens são do texto em o200k_base, sem mensagens de sistema, cache ou cobrança do provedor. Economia negativa significa aumento. Para comparar com outro texto, passe o segundo arquivo. Verifique a equivalência de conteúdo separadamente.
 
 ```powershell
-python -m venv trabalho/tokens
-./trabalho/tokens/Scripts/python.exe -m pip install tiktoken==0.14.0
-./trabalho/tokens/Scripts/python.exe avaliador/tokens.py casos/01-csv-resumo/pedido-vago.txt
-./trabalho/tokens/Scripts/python.exe avaliador/tokens.py pedido.txt alternativa.txt --encoding o200k_base
-python avaliador/testar_refino.py
-nim c -r --mm:orc -d:release avaliador/testar_avaliador.nim
-nim c --mm:orc -d:release avaliador/montar_pacote_cego.nim
-nim c -r --mm:orc -d:release avaliador/testar_cache.nim
+nim c --mm:orc -d:release avaliador/tokens.nim
+./avaliador/tokens.exe casos/01-csv-resumo/pedido-vago.txt
+./avaliador/tokens.exe pedido.txt alternativa.txt --encoding o200k_base
+nimble test
 ```
 
-O teste de refinamento usa a biblioteca padrão do Python, inicia um servidor temporário e mede 100 chamadas de processo com um pedido curto. A medição inclui gravação da entrada e leitura do JSON. Execute sem a opção de otimização do Python para manter as asserções.
+O teste de refinamento é Nim (`avaliador/testar_refino.nim`, parte do `nimble test`), inicia um servidor temporário e mede 100 chamadas de processo com um pedido curto.

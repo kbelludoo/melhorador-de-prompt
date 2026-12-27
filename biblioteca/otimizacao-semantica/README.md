@@ -35,8 +35,7 @@ Binários locais em bytes: avaliador 463257, corretor 568706, web 830440. Testes
 Após a preparação descrita na raiz, execute no PowerShell
 
 ```powershell
-& $py -B -X utf8 avaliador/testar_otimizacao.py
-python avaliador/testar_refino.py
+nimble test
 nim c --mm:orc -d:release -o:avaliador/corretor-cego.exe src/corretor_cego.nim
 nim c --mm:orc -d:release avaliador/montar_pacote_cego.nim
 nim c -r --mm:orc -d:release avaliador/testar_avaliador.nim
