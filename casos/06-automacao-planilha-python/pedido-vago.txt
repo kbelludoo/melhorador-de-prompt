@@ -1,0 +1,1 @@
+faz um script em python pra arrumar minha planilha de vendas e mandar o resumo por email toda segunda

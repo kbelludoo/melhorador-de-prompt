@@ -1,0 +1,103 @@
+## Testes de caixa-preta da CLI corretor-cego (prompt/check/bundle/record/
+## next/status), exercitando o binario compilado como um usuario faria.
+import std/[unittest, os, osproc, strutils]
+
+proc acharRaiz(): string =
+  for cand in [parentDir(parentDir(currentSourcePath())),
+               parentDir(getAppDir()), getAppDir(), getCurrentDir()]:
+    if dirExists(cand / "casos"):
+      return cand
+  return parentDir(parentDir(currentSourcePath()))
+
+proc acharExe(nome, envVar, raiz: string): string =
+  let doEnv = getEnv(envVar)
+  if doEnv.len > 0 and fileExists(doEnv):
+    return doEnv
+  for dir in [getAppDir(), raiz / "bin", raiz / "avaliador", raiz]:
+    for ext in ["", ".exe"]:
+      let cand = dir / (nome & ext)
+      if fileExists(cand):
+        return cand
+  return ""
+
+let raiz = acharRaiz()
+let cli = acharExe("corretor-cego", "CORRETOR_CEGO_EXE", raiz)
+let tmpDir = getTempDir() / "corretor-cego-test-cli"
+
+proc run(args: openArray[string]): tuple[outp: string, code: int] =
+  var cmd = quoteShell(cli)
+  for a in args: cmd.add(" " & quoteShell(a))
+  let (o, c) = execCmdEx(cmd)
+  result = (outp: o, code: c)
+
+suite "corretor-cego CLI":
+  setup:
+    createDir(tmpDir)
+    check cli.len > 0
+
+  test "help e version saem com 0":
+    check run(["--help"]).code == 0
+    let v = run(["--version"])
+    check v.code == 0
+    check "corretor-cego" in v.outp
+
+  test "check reprova pedido vago e aprova refinado":
+    let vago = run(["check", raiz / "casos" / "01-csv-resumo" / "pedido-vago.txt"])
+    check vago.code == 1
+    let refinado = run(["check", raiz / "casos" / "01-csv-resumo" / "pedido-refinado.md"])
+    check refinado.code == 0
+    check "100/100" in refinado.outp
+
+  test "prompt gera template com todas as secoes":
+    let outPath = tmpDir / "pedido.md"
+    let r = run(["prompt", "faz um app de tarefas", "--out", outPath])
+    check r.code == 0
+    let texto = readFile(outPath)
+    for secao in ["VISAO", "PRIORIDADES", "RESTRICOES (P0", "ALVO (P1",
+                  "VERIFICACAO", "PRONTO QUANDO", "FIXO x VARIAVEL"]:
+      check secao in texto
+
+  test "ciclo bundle -> record -> cache hit -> status -> next":
+    let pedido = tmpDir / "pedido-ciclo.md"
+    let evid = tmpDir / "evidencia.md"
+    let pacote = tmpDir / "pacote.md"
+    let cacheDb = tmpDir / "vereditos.jsonl"
+    let rodadas = tmpDir / "rodadas.md"
+    for f in [pacote, cacheDb, rodadas]:
+      if fileExists(f): removeFile(f)
+    writeFile(pedido, readFile(raiz / "casos" / "01-csv-resumo" / "pedido-refinado.md"))
+    writeFile(evid, "testes passaram, media 25 ms")
+
+    let b1 = run(["bundle", "--pedido", pedido, "--evidencia", evid,
+                  "--rodada", "1", "--out", pacote, "--cache-db", cacheDb])
+    check b1.code == 0
+    check fileExists(pacote)
+    check "INICIO DO BLOCO VARIAVEL" in readFile(pacote)
+
+    let gate = run(["bundle", "--pedido", pedido, "--evidencia", evid,
+                    "--rodada", "1", "--gate", "fail"])
+    check gate.code == 2
+
+    let rec = run(["record", "--pedido", pedido, "--evidencia", evid,
+                   "--rodada", "1", "--veredito", "graves=0 medios=0 menores=1 APROVADA",
+                   "--cache-db", cacheDb, "--rodadas", rodadas])
+    check rec.code == 0
+
+    let hit = run(["bundle", "--pedido", pedido, "--evidencia", evid,
+                   "--rodada", "2", "--cache-db", cacheDb])
+    check hit.code == 3
+    check "CACHE_LOCAL_HIT" in hit.outp
+
+    let st = run(["status", "--rodadas", rodadas])
+    check st.code == 0
+    check "APROVADA" in st.outp
+
+    let nx = run(["next", "--rodadas", rodadas])
+    check nx.code == 0
+    check nx.outp.strip().splitLines()[0] == "2"
+
+  test "status sem rodadas reprova e comando desconhecido sai com 1":
+    let vazio = tmpDir / "rodadas-vazio.md"
+    if fileExists(vazio): removeFile(vazio)
+    check run(["status", "--rodadas", vazio]).code == 1
+    check run(["comando-que-nao-existe"]).code == 1

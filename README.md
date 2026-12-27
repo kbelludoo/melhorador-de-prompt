@@ -1,5 +1,25 @@
 # Melhorador de Prompt — Protocolo Corretor Cego
 
+## Otimizar tokens
+
+Use **Otimizar tokens** para encurtar um pedido existente. **Refinar pedido** acrescenta critérios e pode aumentar o texto. Os dois modos mantêm o arquivo de entrada intacto.
+
+No PowerShell, na raiz do projeto, compile os programas e prepare o tokenizador opcional.
+
+```powershell
+nim c --mm:orc -d:release avaliador/avaliar_prompt.nim
+nim c --mm:orc -d:release avaliador/web.nim
+python -m venv trabalho/tokens
+$py = (Resolve-Path trabalho/tokens/Scripts/python.exe).Path
+& $py -m pip install tiktoken==0.14.0
+& $py avaliador/tokens.py casos/01-csv-resumo/pedido-refinado.md --otimizar
+./avaliador/web.exe 18768 $py
+```
+
+Abra [a interface local](http://127.0.0.1:18768/). O tokenizador pode baixar o vocabulário no primeiro uso. O texto fica local. A CLI devolve em JSON o texto em `refinado`, as notas e as contagens. A economia considera só o texto do pedido. Para usar o resultado em outro modelo, envie apenas o campo `refinado`.
+
+Consulte [regras, resultados e limites](biblioteca/otimizacao-semantica/README.md). O [índice do estudo original](estudo-de-caso/README.md) reúne os experimentos anteriores.
+
 ## Experimente o refinador local
 
 Na raiz do projeto, com Nim 2.4.2 e um compilador C, rode no PowerShell
@@ -51,7 +71,8 @@ Todas compilam com `nim c --mm:orc -d:release` sem dependências externas:
 | Ferramenta | O que faz |
 |---|---|
 | [`avaliar_prompt.nim`](avaliador/avaliar_prompt.nim) | Avaliador estático de prompts (0–100 pts), caça a termos vagos, regra anti-inchaço (`> 12 KB`) e higiene de cache |
-| [`testar_avaliador.nim`](avaliador/testar_avaliador.nim) | Suíte de regressão nos 5 casos vagos vs refinados + `pedidos/01-circuito.txt` (**11/11 OK**) |
+| [`testar_avaliador.nim`](avaliador/testar_avaliador.nim) | Sete pares, circuito e dois casos de pontuação artificial (17 testes) |
+| [`corretor_cego.nim`](src/corretor_cego.nim) | CLI para criar, avaliar e auditar pedidos |
 | [`montar_pacote_cego.nim`](avaliador/montar_pacote_cego.nim) | Monta pacotes `FIXO → VARIÁVEL` com normalização CRLF/LF, truncamento UTF-8 seguro, `--gate` e `--cache-db` |
 | [`testar_cache.nim`](avaliador/testar_cache.nim) | Suíte de testes de invariância de prefixo, Gate 0, Nível 0, UTF-8 e `mbvm.exe` (**9/9 OK**) |
 | [`medir_cache.nim`](avaliador/medir_cache.nim) e [`medir_mbvm_cache.nim`](avaliador/medir_mbvm_cache.nim) | Benchmarks de economia de tokens e integração com `mbvm-db` |
@@ -74,7 +95,7 @@ nim c --mm:orc -d:release -o:avaliador/testar_cache.exe avaliador/testar_cache.n
 ## Estrutura do Repositório
 
 - [`protocolo/`](protocolo/): especificação canônica ([`PROTOCOLO-CEGO.md`](protocolo/PROTOCOLO-CEGO.md)), tese ([`O-PROMPT-VALE-MAIS.md`](protocolo/O-PROMPT-VALE-MAIS.md)), guia de cache ([`CACHE-E-TOKENS.md`](protocolo/CACHE-E-TOKENS.md)) e regra pronta para Cursor ([`cursor-user-rules.txt`](protocolo/cursor-user-rules.txt)).
-- [`casos/`](casos/): suíte fixa de benchmark com 5 casos (`01-csv-resumo`, `02-log-alerta`, `03-buscar-duplicados`, `04-api-tarefas`, `05-pagina-status`), cada um com `pedido-vago.txt` e `pedido-refinado.md` (`100/100`).
+- [`casos/`](casos/) contém sete pares de pedidos vagos e refinados, incluindo automação em Python e roteiro de vídeo.
 - [`biblioteca/`](biblioteca/): molde reutilizável ([`MODELO.md`](biblioteca/MODELO.md)) e estudo de caso [`uno-com-escada`](biblioteca/uno-com-escada/README.md).
 - [`AGENTS.md`](AGENTS.md), [`GEMINI.md`](GEMINI.md) e [`.cursor/rules/protocolo-cego.mdc`](.cursor/rules/protocolo-cego.mdc): regras ativas para Antigravity, OpenCode e Cursor.
 

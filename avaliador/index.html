@@ -19,7 +19,7 @@ b{color:#126458}#sample{background:none;color:#126458;padding:6px}
 <section>
 <article><header><label for="input">Pedido original</label><b id="before"></b></header>
 <textarea id="input" placeholder="Descreva a tarefa, os limites e o resultado esperado…" spellcheck="false"></textarea>
-<footer><span id="size">0 bytes</span><button id="run">Refinar pedido →</button></footer></article>
+<footer><span id="size">0 bytes</span><button id="save" disabled>Otimizar tokens</button><button id="run">Refinar pedido →</button></footer></article>
 <article><header><label for="result">Versão revisada</label><b id="after"></b></header>
 <textarea readonly id="result" placeholder="A versão revisada aparecerá aqui."></textarea>
 <footer><span id="change"></span><button id="copy" disabled>Copiar</button></footer></article>
@@ -35,17 +35,23 @@ input.oninput=()=>{
  const n=new TextEncoder().encode(input.value).length
  el('size').textContent=n+' bytes'
  run.disabled=!input.value.trim()||n>65536
+ el('save').disabled=run.disabled
  copy.disabled=true
  copy.textContent='Copiar'
  result.value=el('before').textContent=el('after').textContent=el('change').textContent=''
  info.textContent=n>65536?'Limite de 65.536 bytes excedido.':'Confira as pendências após refinar.'
 }
-el('sample').onclick=()=>{input.value='Crie uma API rápida para consultar pedidos.\nLatência <= 100 ms\nNão usar serviços externos.';input.oninput()}
-run.onclick=async()=>{
+el('sample').onclick=()=>{input.value='Por favor, quero que você crie uma API rápida para consultar pedidos.\nLatência <= 100 ms\nNão usar serviços externos.';input.oninput()}
+el('save').onclick=()=>processPrompt('/otimizar')
+run.onclick=()=>processPrompt('/refinar')
+async function processPrompt(route){
  const current=version
- run.disabled=true
+ run.disabled=el('save').disabled=copy.disabled=true
+ result.value=el('before').textContent=el('after').textContent=el('change').textContent=''
+ info.textContent='Analisando…'
+ copy.textContent='Copiar'
  try{
-  const r=await fetch('/refinar',{method:'POST',headers:{'X-Prompt':'1'},body:input.value})
+  const r=await fetch(route,{method:'POST',headers:{'X-Prompt':'1'},body:input.value})
   const d=await r.json()
   if(current!==version)return
   if(!r.ok)throw Error(d.erro)
@@ -55,8 +61,9 @@ run.onclick=async()=>{
   el('change').textContent=(d.delta>0?'+':'')+d.delta+' pontos'
   info.textContent=['Métricas distintas: '+d.antes.metricas_count,...d.pendencias,...new Set([...d.depois.graves,...d.depois.medios,...d.depois.menores])].join('\n')
   copy.disabled=d.conflitos.length>0
+  if(d.tokens)info.textContent=d.tokens.encoding+' · '+d.tokens.antes+' → '+d.tokens.depois+' tokens · '+d.tokens.economia+' poupados ('+d.regra+')\n'+info.textContent
  }catch(e){if(current===version)info.textContent='Falha ao refinar. '+e.message}
- finally{if(current===version)run.disabled=false}
+ finally{if(current===version)run.disabled=el('save').disabled=false}
 }
 copy.onclick=async()=>{try{await navigator.clipboard.writeText(result.value);copy.textContent='Copiado'}catch{result.select();info.textContent='Use Ctrl+C para copiar.'}}
 run.disabled=true
