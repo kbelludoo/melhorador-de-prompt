@@ -1,0 +1,330 @@
+[
+  {
+    "modelo": "gemma-4-e2b-Q2_K.gguf",
+    "todos": {
+      "original": {
+        "n": 12,
+        "acertos": 1,
+        "conteudo": 1,
+        "limite": 6,
+        "entrada": 436,
+        "saida": 412,
+        "total": 848,
+        "media_ms": 2435.8,
+        "p99_ms": 6175.59,
+        "max_ms": 6175.59,
+        "soma_ms": 29229.66,
+        "custo_api_local": 0
+      },
+      "otimizado": {
+        "n": 12,
+        "acertos": 1,
+        "conteudo": 1,
+        "limite": 3,
+        "entrada": 407,
+        "saida": 233,
+        "total": 640,
+        "media_ms": 1709.35,
+        "p99_ms": 5860.03,
+        "max_ms": 5860.03,
+        "soma_ms": 20512.24,
+        "custo_api_local": 0
+      },
+      "ganhos_conteudo": [],
+      "perdas_conteudo": [],
+      "ganhos": [],
+      "perdas": [],
+      "respostas_identicas": 6
+    },
+    "alterados": {
+      "original": {
+        "n": 9,
+        "acertos": 1,
+        "conteudo": 1,
+        "limite": 6,
+        "entrada": 324,
+        "saida": 402,
+        "total": 726,
+        "media_ms": 3074.21,
+        "p99_ms": 6175.59,
+        "max_ms": 6175.59,
+        "soma_ms": 27667.85,
+        "custo_api_local": 0
+      },
+      "otimizado": {
+        "n": 9,
+        "acertos": 1,
+        "conteudo": 1,
+        "limite": 3,
+        "entrada": 295,
+        "saida": 223,
+        "total": 518,
+        "media_ms": 1959.33,
+        "p99_ms": 5860.03,
+        "max_ms": 5860.03,
+        "soma_ms": 17633.97,
+        "custo_api_local": 0
+      },
+      "ganhos_conteudo": [],
+      "perdas_conteudo": [],
+      "ganhos": [],
+      "perdas": [],
+      "respostas_identicas": 3
+    },
+    "controles": {
+      "original": {
+        "n": 3,
+        "acertos": 0,
+        "conteudo": 0,
+        "limite": 0,
+        "entrada": 112,
+        "saida": 10,
+        "total": 122,
+        "media_ms": 520.6,
+        "p99_ms": 683.82,
+        "max_ms": 683.82,
+        "soma_ms": 1561.81,
+        "custo_api_local": 0
+      },
+      "otimizado": {
+        "n": 3,
+        "acertos": 0,
+        "conteudo": 0,
+        "limite": 0,
+        "entrada": 112,
+        "saida": 10,
+        "total": 122,
+        "media_ms": 959.42,
+        "p99_ms": 1997.11,
+        "max_ms": 1997.11,
+        "soma_ms": 2878.27,
+        "custo_api_local": 0
+      },
+      "ganhos_conteudo": [],
+      "perdas_conteudo": [],
+      "ganhos": [],
+      "perdas": [],
+      "respostas_identicas": 3
+    }
+  },
+  {
+    "modelo": "qwen2.5-1.5b-instruct-q4_k_m.gguf",
+    "todos": {
+      "original": {
+        "n": 12,
+        "acertos": 5,
+        "conteudo": 9,
+        "limite": 0,
+        "entrada": 724,
+        "saida": 114,
+        "total": 838,
+        "media_ms": 953.16,
+        "p99_ms": 2219.82,
+        "max_ms": 2219.82,
+        "soma_ms": 11437.95,
+        "custo_api_local": 0
+      },
+      "otimizado": {
+        "n": 12,
+        "acertos": 5,
+        "conteudo": 8,
+        "limite": 0,
+        "entrada": 691,
+        "saida": 114,
+        "total": 805,
+        "media_ms": 953.56,
+        "p99_ms": 2196.07,
+        "max_ms": 2196.07,
+        "soma_ms": 11442.7,
+        "custo_api_local": 0
+      },
+      "ganhos_conteudo": [],
+      "perdas_conteudo": [
+        "filtro"
+      ],
+      "ganhos": [],
+      "perdas": [],
+      "respostas_identicas": 11
+    },
+    "alterados": {
+      "original": {
+        "n": 9,
+        "acertos": 3,
+        "conteudo": 7,
+        "limite": 0,
+        "entrada": 543,
+        "saida": 98,
+        "total": 641,
+        "media_ms": 994.38,
+        "p99_ms": 2219.82,
+        "max_ms": 2219.82,
+        "soma_ms": 8949.39,
+        "custo_api_local": 0
+      },
+      "otimizado": {
+        "n": 9,
+        "acertos": 3,
+        "conteudo": 6,
+        "limite": 0,
+        "entrada": 510,
+        "saida": 98,
+        "total": 608,
+        "media_ms": 1005.81,
+        "p99_ms": 2196.07,
+        "max_ms": 2196.07,
+        "soma_ms": 9052.32,
+        "custo_api_local": 0
+      },
+      "ganhos_conteudo": [],
+      "perdas_conteudo": [
+        "filtro"
+      ],
+      "ganhos": [],
+      "perdas": [],
+      "respostas_identicas": 8
+    },
+    "controles": {
+      "original": {
+        "n": 3,
+        "acertos": 2,
+        "conteudo": 2,
+        "limite": 0,
+        "entrada": 181,
+        "saida": 16,
+        "total": 197,
+        "media_ms": 829.52,
+        "p99_ms": 872.28,
+        "max_ms": 872.28,
+        "soma_ms": 2488.56,
+        "custo_api_local": 0
+      },
+      "otimizado": {
+        "n": 3,
+        "acertos": 2,
+        "conteudo": 2,
+        "limite": 0,
+        "entrada": 181,
+        "saida": 16,
+        "total": 197,
+        "media_ms": 796.79,
+        "p99_ms": 901.91,
+        "max_ms": 901.91,
+        "soma_ms": 2390.38,
+        "custo_api_local": 0
+      },
+      "ganhos_conteudo": [],
+      "perdas_conteudo": [],
+      "ganhos": [],
+      "perdas": [],
+      "respostas_identicas": 3
+    }
+  },
+  {
+    "modelo": "tinyllama-1.1b-chat-v1.0.Q8_0.gguf",
+    "todos": {
+      "original": {
+        "n": 12,
+        "acertos": 0,
+        "conteudo": 1,
+        "limite": 9,
+        "entrada": 628,
+        "saida": 642,
+        "total": 1270,
+        "media_ms": 3065.19,
+        "p99_ms": 3761.57,
+        "max_ms": 3761.57,
+        "soma_ms": 36782.31,
+        "custo_api_local": 0
+      },
+      "otimizado": {
+        "n": 12,
+        "acertos": 0,
+        "conteudo": 1,
+        "limite": 8,
+        "entrada": 579,
+        "saida": 617,
+        "total": 1196,
+        "media_ms": 2971.01,
+        "p99_ms": 3872.7,
+        "max_ms": 3872.7,
+        "soma_ms": 35652.06,
+        "custo_api_local": 0
+      },
+      "ganhos_conteudo": [],
+      "perdas_conteudo": [],
+      "ganhos": [],
+      "perdas": [],
+      "respostas_identicas": 3
+    },
+    "alterados": {
+      "original": {
+        "n": 9,
+        "acertos": 0,
+        "conteudo": 0,
+        "limite": 7,
+        "entrada": 470,
+        "saida": 509,
+        "total": 979,
+        "media_ms": 3206.9,
+        "p99_ms": 3761.57,
+        "max_ms": 3761.57,
+        "soma_ms": 28862.13,
+        "custo_api_local": 0
+      },
+      "otimizado": {
+        "n": 9,
+        "acertos": 0,
+        "conteudo": 0,
+        "limite": 6,
+        "entrada": 421,
+        "saida": 484,
+        "total": 905,
+        "media_ms": 3042.43,
+        "p99_ms": 3872.7,
+        "max_ms": 3872.7,
+        "soma_ms": 27381.9,
+        "custo_api_local": 0
+      },
+      "ganhos_conteudo": [],
+      "perdas_conteudo": [],
+      "ganhos": [],
+      "perdas": [],
+      "respostas_identicas": 0
+    },
+    "controles": {
+      "original": {
+        "n": 3,
+        "acertos": 0,
+        "conteudo": 1,
+        "limite": 2,
+        "entrada": 158,
+        "saida": 133,
+        "total": 291,
+        "media_ms": 2640.06,
+        "p99_ms": 3630.46,
+        "max_ms": 3630.46,
+        "soma_ms": 7920.18,
+        "custo_api_local": 0
+      },
+      "otimizado": {
+        "n": 3,
+        "acertos": 0,
+        "conteudo": 1,
+        "limite": 2,
+        "entrada": 158,
+        "saida": 133,
+        "total": 291,
+        "media_ms": 2756.72,
+        "p99_ms": 3816.13,
+        "max_ms": 3816.13,
+        "soma_ms": 8270.16,
+        "custo_api_local": 0
+      },
+      "ganhos_conteudo": [],
+      "perdas_conteudo": [],
+      "ganhos": [],
+      "perdas": [],
+      "respostas_identicas": 3
+    }
+  }
+]

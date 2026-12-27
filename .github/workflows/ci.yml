@@ -1,27 +1,31 @@
-name: CI
-
-on:
-  push:
-  pull_request:
-
+name: Testes do melhorador
+on: [push, pull_request]
+permissions:
+  contents: read
 jobs:
   testes:
-    name: Testes (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
-      - name: Instalar Nim
-        uses: jiro4989/setup-nim-action@v2
         with:
-          nim-version: "2.4.4"
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: jiro4989/setup-nim-action@ffdfa74c59695df1548c2048caf44dc1c60220a3
+        with:
+          nim-version: '2.4.2'
           repo-token: ${{ secrets.GITHUB_TOKEN }}
-      - name: Compilar e rodar as suites (avaliador, cache, CLI)
-        run: nimble test
-      - name: Smoke test da CLI
+      - name: Avaliador, cache e CLI
+        run: nimble test -y
+      - name: Conferir CLI e registros de inferência sem baixar modelos
         shell: bash
         run: |
-          ./bin/corretor-cego --version || ./bin/corretor-cego.exe --version
+          ./bin/corretor-cego --version
+          python -X utf8 avaliador/testar_ab_modelos.py
+          python -X utf8 avaliador/resumir_ab.py resultados/ab-local/*.jsonl

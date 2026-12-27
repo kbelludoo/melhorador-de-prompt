@@ -1,5 +1,7 @@
 # Melhorador de Prompt — Protocolo Corretor Cego
 
+**[Teste com três modelos locais e 72 respostas](resultados/ab-local/README.md)** — O consumo total caiu 10,66%. O placar estrito permaneceu em 6/36, mas uma resposta perdeu conteúdo correto após a otimização. O relatório inclui os prompts, respostas, custos e comandos de reprodução.
+
 ## Otimizar tokens
 
 Use **Otimizar tokens** para encurtar um pedido existente. **Refinar pedido** acrescenta critérios e pode aumentar o texto. Os dois modos mantêm o arquivo de entrada intacto.
