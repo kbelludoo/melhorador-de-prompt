@@ -1,4 +1,4 @@
-import std/[strutils, unicode, json, sets, sequtils, tables]
+import std/[strutils, unicode, json, sets, sequtils, tables, algorithm]
 when isMainModule: import std/os
 
 type
@@ -19,6 +19,7 @@ type
     secoesSemConteudo*: seq[string]
     placeholdersNaoPreenchidos*: int
     sinaisQualidade*: seq[string]
+    metricasReconhecidas*: seq[string]
 
 proc stripBom(s: string): string =
   if s.startsWith("\xEF\xBB\xBF"):
@@ -56,7 +57,9 @@ proc stripQuotedAndCode(text: string): string =
 
 proc countMetrics(lowerText: string, seen: var HashSet[string]): int =
   ## Conta ocorrencias de numeros seguidos de unidade tecnica ou dimensao (ex: 10 ms, 500 KB, 2560x1440).
-  const units = ["rodadas", "linhas", "bytes", "ms", "kb", "mb", "gb", "hz", "%", "s"]
+  const units = ["rodadas", "linhas", "bytes", "ms", "kb", "mb", "gb", "hz", "%", "s",
+                   "tokens", "arquivos", "testes", "casos", "chamadas", "itens",
+                   "requisicoes", "minutos", "horas", "defeitos", "pontos", "usuarios"]
   var i = 0
   let n = lowerText.len
   while i < n:
@@ -100,7 +103,41 @@ proc countMetrics(lowerText: string, seen: var HashSet[string]): int =
             break
       if matched:
         continue
+      # Fracao "3 de 3" (todos compilam) conta como metrica.
+      block fracao:
+        var k = uStart
+        if lowerText[k ..< min(n, k + 3)] == "de ":
+          var m = k + 3
+          let iniM = m
+          while m < n and isAsciiDigit(lowerText[m]): inc m
+          if m > iniM:
+            let key = lowerText[i..<j] & "de" & lowerText[iniM..<m]
+            if not seen.containsOrIncl(key): inc result
+            i = m
+            continue
       i = j
+    elif (lowerText[i] == '<' or lowerText[i] == '>'):
+      # Comparador com numero sem unidade ("<= 0", ">= 3") conta:
+      # e a metrica tipica de correcao (zero restantes).
+      var j = i + 1
+      if j < n and lowerText[j] == '=': inc j
+      while j < n and lowerText[j] == ' ': inc j
+      let ini = j
+      while j < n and isAsciiDigit(lowerText[j]): inc j
+      if j + 1 < n and lowerText[j] in {'.', ','} and isAsciiDigit(lowerText[j + 1]):
+        inc j
+        while j < n and isAsciiDigit(lowerText[j]): inc j
+      # Com unidade depois (">= 99,9%") a metrica ja conta pela unidade.
+      var u = j
+      while u < n and lowerText[u] == ' ': inc u
+      let temUnidade = u < n and (lowerText[u] == '%' or
+        (lowerText[u] >= 'a' and lowerText[u] <= 'z'))
+      if j > ini and not temUnidade:
+        let key = lowerText[i] & "=" & lowerText[ini..<j]
+        if not seen.containsOrIncl(key): inc result
+        i = j
+      else:
+        inc i
     else:
       inc i
 
@@ -153,7 +190,7 @@ proc conflicts(text: string): seq[string] =
       var i = 0
       while i < rhs.len and rhs[i] in {'0'..'9', '.'}: inc i
       let unit = strutils.strip(rhs[i..^1])
-      if name.len == 0 or i == 0 or unit notin ["ms","s","kb","mb","gb","%","hz","bytes","linhas","rodadas"]: continue
+      if name.len == 0 or i == 0 or unit notin ["ms","s","kb","mb","gb","%","hz","bytes","linhas","rodadas","tokens","arquivos","testes","casos","chamadas","itens","requisicoes","minutos","horas","defeitos","pontos","usuarios"]: continue
       try:
         let value = parseFloat(rhs[0..<i])
         let key = name & " (" & unit & ")"
@@ -486,11 +523,15 @@ proc analyze(raw: string, path = ""): AvaliacaoResult =
     menores: menores,
     cacheHigieneOk: cacheOk,
     cacheAviso: cacheMsg,
-    sinaisQualidade: sinais
+    sinaisQualidade: sinais,
+    metricasReconhecidas: seen.toSeq.sorted()
   )
 
 proc evaluatePrompt*(path: string): AvaliacaoResult =
   analyze(stripBom(readFile(path)), path)
+
+proc evaluateText*(texto: string, origem = "<stdin>"): AvaliacaoResult =
+  analyze(stripBom(texto), origem)
 
 proc report*(res: AvaliacaoResult): JsonNode =
   %*{"arquivo":res.arquivo, "nota":res.nota, "estrutura":res.estrutura,
@@ -499,7 +540,7 @@ proc report*(res: AvaliacaoResult): JsonNode =
      "secoes_sem_conteudo":res.secoesSemConteudo, "placeholders_nao_preenchidos":res.placeholdersNaoPreenchidos, "termos_vagos":res.termosVagos,
      "graves":res.graves, "medios":res.medios, "menores":res.menores,
      "cache_higiene_ok":res.cacheHigieneOk, "cache_aviso":res.cacheAviso,
-     "sinais_qualidade":res.sinaisQualidade}
+     "sinais_qualidade":res.sinaisQualidade, "metricas_reconhecidas":res.metricasReconhecidas}
 
 proc refine*(raw: string): JsonNode =
   if strutils.strip(raw).len == 0 or validateUtf8(raw) != -1:

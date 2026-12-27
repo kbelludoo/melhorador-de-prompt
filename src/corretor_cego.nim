@@ -18,14 +18,14 @@ import std/[os, strutils, json, strformat]
 import ../avaliador/avaliar_prompt
 import ../avaliador/montar_pacote_cego
 
-const Versao = "0.1.0"
+const Versao = "0.2.0"
 
 proc ajuda() =
   echo """corretor-cego """ & Versao & """ — Protocolo Corretor Cego
 
 Uso:
   corretor-cego prompt "<pedido>" [--out pedido-refinado.md]
-  corretor-cego check <arquivo> [--json] [--min 80]
+  corretor-cego check <arquivo|-> [--json] [--min 80] [--explain]
   corretor-cego bundle --pedido X --evidencia Y --rodada N [--out pacote.md]
                        [--gate pass|fail] [--cache-db vereditos.jsonl] [--json-stats]
   corretor-cego record --pedido X --evidencia Y --rodada N --veredito "..."
@@ -51,7 +51,7 @@ proc parseOpcoes(args: seq[string]): Opcoes =
       let eq = corpo.find('=')
       if eq >= 0:
         result.pares.add((corpo[0 ..< eq], corpo[eq + 1 .. ^1]))
-      elif corpo in ["json", "json-stats", "help"]:
+      elif corpo in ["json", "json-stats", "help", "explain"]:
         result.flags.add(corpo)
       else:
         if i + 1 >= args.len:
@@ -146,12 +146,24 @@ proc cmdPrompt(o: Opcoes): int =
   return 0
 
 proc cmdCheck(o: Opcoes): int =
-  if o.pos.len == 0 or not fileExists(o.pos[0]):
-    stderr.writeLine("Erro: informe um arquivo existente. Uso: corretor-cego check <arquivo> [--json] [--min N]")
+  if o.pos.len == 0 or (o.pos[0] != "-" and not fileExists(o.pos[0])):
+    stderr.writeLine("Erro: informe um arquivo existente ou - para stdin. Uso: corretor-cego check <arquivo|-> [--json] [--min N] [--explain]")
     return 1
   let minNota = parseInt(o.opt("min", "80"))
-  let res = evaluatePrompt(o.pos[0])
+  let res = if o.pos[0] == "-": evaluateText(stdin.readAll())
+            else: evaluatePrompt(o.pos[0])
   imprimirAvaliacao(res, "json" in o.flags)
+  if "explain" in o.flags and "json" notin o.flags:
+    const todas = ["VISAO", "PRIORIDADES", "RESTRICOES (P0)", "ALVO (P1)",
+                   "ESCOPO/CENA", "INTERFACES/CONTROLES", "VERIFICACAO",
+                   "PRONTO QUANDO", "FIXO x VARIAVEL"]
+    echo "Secoes:"
+    for nome in todas:
+      echo "  ", (if nome in res.secoesSemConteudo: "[ ] " else: "[x] "), nome
+    echo "Metricas: ", res.metricasCount, " numericas, ", res.ancoradas,
+         " ancoradas | Placeholders: ", res.placeholdersNaoPreenchidos
+    if res.metricasReconhecidas.len > 0:
+      echo "Reconhecidas: ", res.metricasReconhecidas.join(", ")
   if res.nota < minNota or res.graves.len > 0:
     return 1
   return 0

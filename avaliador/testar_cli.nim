@@ -111,3 +111,12 @@ suite "corretor-cego CLI":
     if fileExists(vazio): removeFile(vazio)
     check run(["status", "--rodadas", vazio]).code == 1
     check run(["comando-que-nao-existe"]).code == 1
+
+  test "check le de stdin e --explain mostra secoes":
+    let refinado = raiz / "casos" / "01-csv-resumo" / "pedido-refinado.md"
+    let cmd = quoteShell(cli) & " check - --explain < " & quoteShell(refinado)
+    let (o, c) = execCmdEx(cmd)
+    check c == 0
+    check "Secoes:" in o
+    check "[x] VISAO" in o
+    check "ancoradas" in o
