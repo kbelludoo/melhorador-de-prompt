@@ -233,9 +233,11 @@ proc parseSecoes(raw: string): seq[Secao] =
     if achou.len > 0:
       result.add((atual, conteudo))
       atual = achou
-      # Conteudo na mesma linha do cabecalho so conta onde o template o usa
-      # (VISAO e PRONTO QUANDO); nos demais e subtitulo/parentese.
-      conteudo = if achou in ["visao", "pronto"]: resto else: ""
+      # Resto da linha do cabecalho: subtitulo/parentese curto nao conta,
+      # mas conteudo de verdade na mesma linha (ex.: "Fixo: protocolo...")
+      # conta, senao a secao some quando escrita assim.
+      conteudo = if achou in ["visao", "pronto"] or
+                    unicasSignificativas(resto) >= 3: resto else: ""
     else:
       conteudo.add(linha & "\n")
   result.add((atual, conteudo))
