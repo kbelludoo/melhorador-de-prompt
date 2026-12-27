@@ -17,6 +17,7 @@
 import std/[os, strutils, json, strformat]
 import ../avaliador/avaliar_prompt
 import ../avaliador/montar_pacote_cego
+import ../avaliador/pesquisa
 
 const Versao = "0.2.0"
 
@@ -28,8 +29,10 @@ Uso:
   corretor-cego check <arquivo|-> [--json] [--min 80] [--explain]
   corretor-cego bundle --pedido X --evidencia Y --rodada N [--out pacote.md]
                        [--gate pass|fail] [--cache-db vereditos.jsonl] [--json-stats]
+                       [--pesquisa "<consulta>"] [--nivel rapida|profunda]
   corretor-cego record --pedido X --evidencia Y --rodada N --veredito "..."
                        [--cache-db vereditos.jsonl] [--rodadas trabalho/rodadas.md]
+  corretor-cego pesquisa "<consulta>" [--max 5] [--json] [--nivel rapida|profunda] [--mercado en-US] [--out fontes.md]
   corretor-cego next [--rodadas trabalho/rodadas.md]
   corretor-cego status [--rodadas trabalho/rodadas.md]
   corretor-cego --help | --version
@@ -51,7 +54,7 @@ proc parseOpcoes(args: seq[string]): Opcoes =
       let eq = corpo.find('=')
       if eq >= 0:
         result.pares.add((corpo[0 ..< eq], corpo[eq + 1 .. ^1]))
-      elif corpo in ["json", "json-stats", "help", "explain"]:
+      elif corpo in ["json", "json-stats", "help", "explain", "profundo"]:
         result.flags.add(corpo)
       else:
         if i + 1 >= args.len:
@@ -173,6 +176,14 @@ proc pacoteDasOpcoes(o: Opcoes): PacoteResult =
                parseInt(o.opt("rodada", "0")),
                parseInt(o.opt("max-evidencia", "4096")))
 
+proc nivelProfundo(o: Opcoes): tuple[ok, profundo: bool] =
+  ## --nivel rapida|profunda (padrao rapida); --profundo e alias antigo.
+  let nivel = o.opt("nivel", if "profundo" in o.flags: "profunda" else: "rapida")
+  case nivel.toLowerAscii()
+  of "rapida", "rápida": (true, false)
+  of "profunda": (true, true)
+  else: (false, false)
+
 proc cmdBundle(o: Opcoes): int =
   let gate = o.opt("gate", "pass").toLowerAscii()
   if gate notin ["pass", "fail"]:
@@ -192,10 +203,28 @@ proc cmdBundle(o: Opcoes): int =
     else:
       echo "CACHE_LOCAL_HIT: ", salvo
     return 3
+  var documento = pacote.fullDoc
+  let consulta = o.opt("pesquisa")
+  if consulta.len > 0:
+    try:
+      let (nivelOk, profundo) = nivelProfundo(o)
+      if not nivelOk:
+        stderr.writeLine("Erro: --nivel deve ser rapida ou profunda")
+        return 1
+      var fontes = pesquisar(consulta, parseInt(o.opt("max", "5")), o.opt("mercado", "en-US"))
+      if profundo: aprofundar(fontes, consulta)
+      if fontes.len == 0:
+        stderr.writeLine("Erro: nenhum resultado para: " & consulta)
+        return 1
+      documento.add("\nFONTES DA INTERNET (evidencia adicional, conferir URLs)\n\n" &
+                    formatarMarkdown(consulta, fontes))
+    except CatchableError as e:
+      stderr.writeLine("Erro: " & e.msg)
+      return 1
   let outPath = o.opt("out")
   if outPath.len > 0:
     if parentDir(outPath).len > 0: createDir(parentDir(outPath))
-    writeFile(outPath, pacote.fullDoc)
+    writeFile(outPath, documento)
   if "json-stats" in o.flags:
     echo $(%*{"local_cache_hit": false, "audit_key": pacote.auditKey,
               "prefix_sha1": pacote.prefixSha1,
@@ -207,7 +236,40 @@ proc cmdBundle(o: Opcoes): int =
   elif outPath.len > 0:
     echo &"Pacote cego gerado: {outPath} | prefix_bytes={pacote.prefixBytes} (~{pacote.prefixTokensEst} tokens, cache_eligible={pacote.cacheEligible}) | total_bytes={pacote.totalBytes}"
   else:
-    echo pacote.fullDoc
+    echo documento
+  return 0
+
+proc cmdPesquisa(o: Opcoes): int =
+  if o.pos.len == 0:
+    stderr.writeLine("Erro: informe a consulta. Uso: corretor-cego pesquisa \"<consulta>\" [--max N] [--json] [--out arquivo]")
+    return 1
+  let consulta = o.pos.join(" ")
+  let maximo = parseInt(o.opt("max", "5"))
+  var fontes: seq[Fonte]
+  try:
+    fontes = pesquisar(consulta, maximo, o.opt("mercado", "en-US"))
+  except CatchableError as e:
+    stderr.writeLine("Erro: " & e.msg)
+    return 1
+  if fontes.len == 0:
+    stderr.writeLine("Erro: nenhum resultado para: " & consulta)
+    return 1
+  let (nivelOk, profundo) = nivelProfundo(o)
+  if not nivelOk:
+    stderr.writeLine("Erro: --nivel deve ser rapida ou profunda")
+    return 1
+  if profundo:
+    aprofundar(fontes, consulta)
+    fontes.add(fonteWikipedia(consulta))
+  let texto = if "json" in o.flags: $fontesJson(consulta, fontes)
+              else: formatarMarkdown(consulta, fontes)
+  let outPath = o.opt("out")
+  if outPath.len > 0:
+    if parentDir(outPath).len > 0: createDir(parentDir(outPath))
+    writeFile(outPath, texto)
+    echo "Fontes salvas: ", outPath, " (", fontes.len, " resultados)"
+  else:
+    echo texto
   return 0
 
 proc cmdRecord(o: Opcoes): int =
@@ -274,6 +336,7 @@ when isMainModule:
       of "prompt": cmdPrompt(o)
       of "check": cmdCheck(o)
       of "bundle": cmdBundle(o)
+      of "pesquisa": cmdPesquisa(o)
       of "record": cmdRecord(o)
       of "next": cmdNext(o)
       of "status": cmdStatus(o)

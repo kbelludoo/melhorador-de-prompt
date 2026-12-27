@@ -20,6 +20,16 @@ Abra [a interface local](http://127.0.0.1:18768/). O tokenizador pode baixar o v
 
 Consulte [regras, resultados e limites](biblioteca/otimizacao-semantica/README.md). O [índice do estudo original](estudo-de-caso/README.md) reúne os experimentos anteriores.
 
+## Pesquisar fontes na internet
+
+```powershell
+./bin/corretor-cego pesquisa "Nim programming language latest version" --max 5
+./bin/corretor-cego pesquisa "consulta" --json --out fontes.json
+./bin/corretor-cego bundle --pedido pedido.md --evidencia evidencia.txt --rodada 1 --pesquisa "consulta"
+```
+
+Busca fontes reais sem chave de API (Bing RSS, via curl/wget do sistema) e devolve título, URL e trecho numerados, para citar como evidência no pedido ou no pacote do crítico cego. Fonte é evidência citada, não verdade: confira a URL antes de afirmar. Sem rede, o comando falha com erro claro e exit 1.
+
 ## Experimente o refinador local
 
 Na raiz do projeto, com Nim 2.4.2 e um compilador C, rode no PowerShell

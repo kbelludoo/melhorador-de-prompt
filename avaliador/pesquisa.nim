@@ -1,0 +1,233 @@
+## Pesquisa na internet em Nim puro (zero dependencias, sem chave de API).
+##
+## Fonte: Bing RSS (https://www.bing.com/search?q=...&format=rss), que
+## responde XML com <item><title><link><description> sem autenticacao.
+## O download usa curl/wget do sistema, mesmo padrao do vocabulario BPE
+## (bpe.nim): o httpclient com -d:ssl depende de libssl e nao atravessa
+## proxy HTTP; curl.exe existe no Windows 10+.
+##
+## O parser (parseRss) e puro e testavel sem rede; a rede so entra em
+## pesquisar(). Fontes sao evidencia citada, nao verdade: quem usa deve
+## conferir a URL antes de afirmar.
+
+import std/[os, osproc, strutils, json, uri, unicode]
+
+type
+  Fonte* = object
+    titulo*: string
+    url*: string
+    trecho*: string
+
+proc desescaparXml(s: string): string =
+  ## Entidades XML/HTML comuns + numericas decimais/hexadecimais.
+  result = newStringOfCap(s.len)
+  var i = 0
+  while i < s.len:
+    if s[i] == '&':
+      let fim = s.find(';', i)
+      if fim > i and fim - i <= 10:
+        let ent = s[i + 1 ..< fim]
+        case ent
+        of "amp": result.add('&')
+        of "lt": result.add('<')
+        of "gt": result.add('>')
+        of "quot": result.add('"')
+        of "apos": result.add('\'')
+        of "nbsp": result.add(' ')
+        else:
+          var codigo = -1
+          if ent.startsWith("#x") or ent.startsWith("#X"):
+            try: codigo = parseHexInt(ent[2 .. ^1])
+            except ValueError: discard
+          elif ent.startsWith("#"):
+            try: codigo = parseInt(ent[1 .. ^1])
+            except ValueError: discard
+          if codigo >= 0 and codigo < 0x110000:
+            result.add(Rune(codigo))
+          else:
+            result.add(s[i .. fim])
+        i = fim + 1
+        continue
+    result.add(s[i])
+    inc i
+
+proc limparTexto(s: string): string =
+  ## Remove tags HTML residuais, desescapa e colapsa espacos.
+  var semTags = newStringOfCap(s.len)
+  var dentroTag = false
+  for c in s:
+    if c == '<': dentroTag = true
+    elif c == '>': dentroTag = false
+    elif not dentroTag: semTags.add(c)
+  result = desescaparXml(semTags).splitWhitespace(maxsplit = -1).join(" ")
+
+proc extrairTag(bloco, tag: string): string =
+  ## Conteudo da primeira <tag>...</tag>, com suporte a CDATA.
+  let abre = "<" & tag & ">"
+  let fecha = "</" & tag & ">"
+  let ini = bloco.find(abre)
+  if ini < 0: return ""
+  let iniConteudo = ini + abre.len
+  let fim = bloco.find(fecha, iniConteudo)
+  if fim < 0: return ""
+  var conteudo = bloco[iniConteudo ..< fim]
+  if conteudo.startsWith("<![CDATA[") and conteudo.endsWith("]]>"):
+    conteudo = conteudo[9 ..< conteudo.len - 3]
+  limparTexto(conteudo)
+
+proc parseRss*(xml: string, maximo = 10): seq[Fonte] =
+  ## Parser puro do RSS do Bing: um Fonte por <item> com titulo e link.
+  var pos = 0
+  while result.len < maximo:
+    let ini = xml.find("<item>", pos)
+    if ini < 0: break
+    let fim = xml.find("</item>", ini)
+    if fim < 0: break
+    let bloco = xml[ini ..< fim]
+    let titulo = extrairTag(bloco, "title")
+    let url = extrairTag(bloco, "link")
+    if titulo.len > 0 and url.len > 0:
+      result.add(Fonte(titulo: titulo, url: url,
+                       trecho: extrairTag(bloco, "description")))
+    pos = fim + 7
+
+proc baixar(url: string): string =
+  ## curl/wget do sistema (padrao bpe.nim). Erro claro se ambos falharem.
+  let tmp = getTempDir() / ("corretor-cego-pesquisa-" & $getCurrentProcessId() & ".xml")
+  defer:
+    if fileExists(tmp): removeFile(tmp)
+  for cmd in ["curl -fsSL --max-time 30 -A " &
+                quoteShell("Mozilla/5.0 (corretor-cego)") &
+                " -o " & quoteShell(tmp) & " " & quoteShell(url),
+              "wget -q --timeout=30 -O " & quoteShell(tmp) & " " & quoteShell(url)]:
+    if execCmd(cmd) == 0 and fileExists(tmp) and getFileSize(tmp) > 0:
+      return readFile(tmp)
+  raise newException(IOError,
+    "Nao foi possivel buscar na internet (precisa de curl ou wget e rede): " & url)
+
+proc pesquisar*(consulta: string, maximo = 5, mercado = "en-US"): seq[Fonte] =
+  ## Busca real no Bing RSS. Levanta IOError sem rede; seq vazia se
+  ## a busca nao retornar itens.
+  let url = "https://www.bing.com/search?q=" & encodeUrl(consulta) &
+            "&format=rss&mkt=" & encodeUrl(mercado)
+  parseRss(baixar(url), maximo)
+
+proc formatarMarkdown*(consulta: string, fontes: seq[Fonte]): string =
+  result = "## Fontes da internet: " & consulta & "\n\n"
+  for i, f in fontes:
+    result.add("[" & $(i + 1) & "] " & f.titulo & "\n")
+    result.add("    " & f.url & "\n")
+    if f.trecho.len > 0:
+      result.add("    " & f.trecho & "\n")
+    result.add("\n")
+
+proc fontesJson*(consulta: string, fontes: seq[Fonte]): JsonNode =
+  var arr = newJArray()
+  for f in fontes:
+    arr.add(%*{"titulo": f.titulo, "url": f.url, "trecho": f.trecho})
+  %*{"consulta": consulta, "fontes": arr}
+
+
+proc textoPagina(html: string): string =
+  ## HTML -> texto corrido sem script/style.
+  var limpo = html
+  for tag in ["script", "style", "noscript"]:
+    while true:
+      let ini = limpo.toLowerAscii().find("<" & tag)
+      if ini < 0: break
+      let fim = limpo.toLowerAscii().find("</" & tag & ">", ini)
+      if fim < 0: break
+      limpo = limpo[0 ..< ini] & " " & limpo[fim + tag.len + 3 .. ^1]
+  limparTexto(limpo)
+
+proc aprofundar*(fontes: var seq[Fonte], consulta: string, maxPaginas = 3) =
+  ## Le as primeiras paginas e anexa ao trecho as frases mais relevantes
+  ## (palavras da consulta ou padrao de versao). Falha de pagina e ignorada:
+  ## o snippet continua valendo como evidencia.
+  let palavras = strutils.splitWhitespace(consulta.toLowerAscii())
+  var lidas = 0
+  for f in fontes.mitems:
+    if lidas >= maxPaginas: break
+    var html: string
+    try:
+      html = baixar(f.url)
+    except CatchableError:
+      continue
+    inc lidas
+    let texto = textoPagina(html)
+    var frases: seq[string] = @[]
+    for parte in texto.split({'.', '!', '?'}):
+      let frase = parte.strip()
+      if frase.len < 25 or frase.len > 300: continue
+      let baixa = frase.toLowerAscii()
+      var pontos = 0
+      for palavra in palavras:
+        if palavra.len >= 4 and palavra in baixa: inc pontos
+      # padrao de versao N.N ou N.N.N
+      for i in 0 ..< frase.len - 2:
+        if frase[i].isDigit and frase[i + 1] == '.' and frase[i + 2].isDigit:
+          pontos += 2
+          break
+      if pontos >= 2:
+        frases.add(frase & ".")
+      if frases.len >= 3: break
+    if frases.len > 0:
+      f.trecho = (if f.trecho.len > 0: f.trecho & " " else: "") &
+                 frases.join(" ")
+
+
+proc fonteWikipedia*(consulta: string): seq[Fonte] =
+  ## Segunda fonte sem chave: Wikipedia (opensearch + extrato + infobox
+  ## de versao estavel quando existir). Vazia se nada casar.
+  try:
+    # Opensearch casa titulo: remove palavras de intencao da consulta.
+    var termos: seq[string] = @[]
+    for palavra in strutils.splitWhitespace(consulta):
+      if palavra.toLowerAscii() notin ["latest", "version", "release",
+          "patch", "notes", "final", "score", "host", "cities", "stable"]:
+        termos.add(palavra)
+    let busca = baixar("https://en.wikipedia.org/w/api.php?action=opensearch" &
+                       "&limit=1&format=json&search=" &
+                       encodeUrl(termos.join(" ")))
+    let j = parseJson(busca)
+    if j.len < 4 or j[1].len == 0: return @[]
+    let titulo = j[1][0].getStr()
+    let url = j[3][0].getStr()
+    let extratoJson = baixar(
+      "https://en.wikipedia.org/w/api.php?action=query&prop=extracts" &
+      "&explaintext=1&exintro=1&format=json&titles=" & encodeUrl(titulo))
+    var trecho = ""
+    for _, pagina in parseJson(extratoJson)["query"]["pages"]:
+      trecho = pagina{"extract"}.getStr()
+    if trecho.len > 700: trecho = trecho[0 ..< 700] & "..."
+    # Versao estavel via Wikidata P348 (a mais recente por data P577).
+    try:
+      let props = baixar(
+        "https://en.wikipedia.org/w/api.php?action=query&prop=pageprops" &
+        "&format=json&titles=" & encodeUrl(titulo))
+      var entidade = ""
+      for _, pagina in parseJson(props)["query"]["pages"]:
+        entidade = pagina{"pageprops"}{"wikibase_item"}.getStr()
+      if entidade.len > 0:
+        let claims = baixar(
+          "https://www.wikidata.org/w/api.php?action=wbgetclaims&property=P348" &
+          "&format=json&entity=" & encodeUrl(entidade))
+        var melhorVersao, melhorData = ""
+        for claim in parseJson(claims){"claims"}{"P348"}:
+          let versao = claim{"mainsnak"}{"datavalue"}{"value"}.getStr()
+          var data = ""
+          for q in claim{"qualifiers"}{"P577"}:
+            data = q{"datavalue"}{"value"}{"time"}.getStr()
+          if versao.len > 0 and data >= melhorData:
+            melhorData = data
+            melhorVersao = versao
+        if melhorVersao.len > 0:
+          trecho.add(" [versao estavel mais recente (Wikidata): " &
+                     melhorVersao & ", " & melhorData[1 ..< 11] & "]")
+    except CatchableError:
+      discard
+    if trecho.len > 0:
+      result = @[Fonte(titulo: titulo & " (Wikipedia)", url: url,
+                       trecho: trecho)]
+  except CatchableError:
+    result = @[]

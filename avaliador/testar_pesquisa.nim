@@ -1,0 +1,43 @@
+## Testes da pesquisa na internet sem rede: parser RSS sobre fixture,
+## formatacao Markdown/JSON. A busca real e manual (fora da CI).
+import std/[unittest, strutils, json]
+import pesquisa
+
+const RssFixture = """<?xml version="1.0" encoding="utf-8"?>
+<rss version="2.0"><channel>
+<title>nim - Bing</title>
+<item><title>Nim Programming Language</title>
+<link>https://nim-lang.org/</link>
+<description>Nim is a &lt;b&gt;statically typed&lt;/b&gt; compiled language &amp; more.</description></item>
+<item><title><![CDATA[Releases &amp; Downloads]]></title>
+<link>https://nim-lang.org/install.html</link>
+<description>Vers&#227;o atual dispon&#xED;vel para download.</description></item>
+<item><title>Sem link nao entra</title><description>ignorar</description></item>
+</channel></rss>"""
+
+suite "pesquisa (parser e formatacao, sem rede)":
+  test "parseRss extrai titulo, url e trecho limpo":
+    let fontes = parseRss(RssFixture)
+    check fontes.len == 2
+    check fontes[0].titulo == "Nim Programming Language"
+    check fontes[0].url == "https://nim-lang.org/"
+    check fontes[0].trecho == "Nim is a <b>statically typed</b> compiled language & more."
+    check fontes[1].titulo == "Releases & Downloads"
+    check fontes[1].trecho == "Versão atual disponível para download."
+
+  test "parseRss respeita maximo e RSS vazio":
+    check parseRss(RssFixture, 1).len == 1
+    check parseRss("<rss></rss>").len == 0
+    check parseRss("").len == 0
+
+  test "formatarMarkdown numera as fontes com URL":
+    let md = formatarMarkdown("nim", parseRss(RssFixture))
+    check "[1] Nim Programming Language" in md
+    check "https://nim-lang.org/" in md
+    check "[2] Releases & Downloads" in md
+
+  test "fontesJson tem consulta e array fontes":
+    let j = fontesJson("nim", parseRss(RssFixture))
+    check j["consulta"].getStr() == "nim"
+    check j["fontes"].len == 2
+    check j["fontes"][0]["url"].getStr() == "https://nim-lang.org/"
