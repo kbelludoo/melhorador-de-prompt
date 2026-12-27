@@ -29,3 +29,11 @@ jobs:
           ./bin/corretor-cego --version
           python -X utf8 avaliador/testar_ab_modelos.py
           python -X utf8 avaliador/resumir_ab.py resultados/ab-local/*.jsonl
+      - name: Testes Python do refinador e da otimização
+        shell: bash
+        run: |
+          nim c --mm:orc -d:release --hints:off --warnings:off -o:avaliador/avaliar_prompt avaliador/avaliar_prompt.nim
+          nim c --mm:orc -d:release --hints:off --warnings:off -o:avaliador/web avaliador/web.nim
+          python -X utf8 avaliador/testar_refino.py
+          python -m pip install tiktoken==0.14.0
+          cd avaliador && python -X utf8 testar_otimizacao.py
