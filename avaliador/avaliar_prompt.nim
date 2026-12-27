@@ -515,15 +515,19 @@ proc refine*(raw: string): JsonNode =
         if n == nome and unicasSignificativas(c) >= 3: return true
     draft = header & raw
     if not temSecao("prioridades"):
-      draft.add("\n\nPRIORIDADES\n1. Atenda ao pedido original preservando todas as restrições explícitas e o objetivo declarado.\n2. Corretude e previsibilidade antes de desempenho e tamanho.")
+      draft.add("\n\nPRIORIDADES (nesta ordem, quando entrarem em conflito)\n1. Atenda ao pedido original preservando todas as restrições explícitas e o objetivo declarado.\n2. Corretude e previsibilidade antes de desempenho e tamanho.")
     if not temSecao("restricoes"):
-      draft.add("\nRESTRIÇÕES (P0)\nNão invente requisitos, não altere o objetivo e nunca omita pendências ou limites conhecidos da entrega.")
+      draft.add("\nRESTRIÇÕES (P0 — contratos inegociáveis)\nNão invente requisitos, não altere o objetivo e nunca omita pendências ou limites conhecidos da entrega.")
+    if not temSecao("alvo"):
+      draft.add("\nALVO (P1 — máquina e métricas numéricas)\nLimites mensuráveis do pedido original, quando existirem, conferidos com valores observados na verificação.")
     if not temSecao("escopo"):
       draft.add("\nESCOPO / CENA\nSomente o que o pedido original descreve, sem funcionalidades adicionais não solicitadas pelo usuário.")
     if not temSecao("interfaces"):
-      draft.add("\nINTERFACES / CONTROLES\nEntradas, comandos e saídas exatamente como descritos no pedido original, sem mudar formatos combinados.")
+      draft.add("\nINTERFACES / CONTROLES\nEntradas, comandos e saídas como descritos no pedido original, mantendo os formatos combinados.")
     if not temSecao("verificacao"):
       draft.add("\nVERIFICAÇÃO\nPara cada requisito, apresente um teste de caixa-preta automatizado ou uma evidência observável e reproduzível do comportamento.")
+    if not temSecao("fixo"):
+      draft.add("\nFIXO × VARIÁVEL (para reaproveitar o pedido como molde)\nFixo: protocolo, restrições e critérios de verificação. Variável: dados e valores de cada execução do pedido.")
     if not temSecao("pronto"):
       draft.add("\nPRONTO QUANDO\nCada requisito tiver evidência de caixa-preta aprovada e nenhum defeito grave ou médio restar; registre pendências sem afirmar conclusão.")
     if before.termosVagos.len > 0:
