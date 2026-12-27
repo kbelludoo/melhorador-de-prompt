@@ -4,6 +4,24 @@
 
 ---
 
+## Comece em 2 minutos
+
+Requer Nim >= 2.2. Instale a CLI `corretor-cego` (Linux/macOS: `sh install.sh`; Windows: `.\install.ps1`; ou `nimble install` neste repositório) e use:
+
+```bash
+corretor-cego prompt "faz um app de tarefas" --out pedido-refinado.md  # gera o molde
+# preencha os trechos <...> (ou peca ao seu agente, seguindo o protocolo)
+corretor-cego check pedido-refinado.md        # nota 0-100; exit 1 se reprovar
+corretor-cego bundle --pedido pedido-refinado.md --evidencia evidencias.md --rodada 1 --out pacote.md
+corretor-cego record --pedido pedido-refinado.md --evidencia evidencias.md --rodada 1 --veredito "graves=0 medios=0 menores=1 APROVADA"
+corretor-cego status                          # exit 0 quando a ultima rodada aprovou
+corretor-cego next                            # numero da proxima rodada
+```
+
+A CLI é determinística e offline (zero dependências, sem LLM): ela gera o molde, pontua, monta o pacote cego cacheável e registra os vereditos. Quem preenche o refinamento é você ou o seu agente seguindo o [protocolo](protocolo/PROTOCOLO-CEGO.md) — copie o [`AGENTS.md`](AGENTS.md) ou a regra do Cursor para o seu projeto e o agente passa a refinar antes de codar.
+
+---
+
 ## Por que este projeto existe
 
 Em testes controlados, o mesmo modelo de IA que gera **erros silenciosos** com um pedido vago entrega **0 defeitos graves** quando recebe um pedido estruturado com prioridades, restrições negativas (`P0`), orçamento numérico (`P1`), verificação de caixa-preta e crítico cego independente.
@@ -33,24 +51,24 @@ Todas compilam com `nim c --mm:orc -d:release` sem dependências externas:
 
 | Ferramenta | O que faz |
 |---|---|
+| [`src/corretor_cego.nim`](src/corretor_cego.nim) | **CLI única `corretor-cego`** (`prompt`/`check`/`bundle`/`record`/`next`/`status`), reusando o avaliador e o montador abaixo |
 | [`avaliar_prompt.nim`](avaliador/avaliar_prompt.nim) | Avaliador estático de prompts (0–100 pts), caça a termos vagos, regra anti-inchaço (`> 12 KB`) e higiene de cache |
 | [`testar_avaliador.nim`](avaliador/testar_avaliador.nim) | Suíte de regressão nos 5 casos vagos vs refinados + `pedidos/01-circuito.txt` (**11/11 OK**) |
 | [`montar_pacote_cego.nim`](avaliador/montar_pacote_cego.nim) | Monta pacotes `FIXO → VARIÁVEL` com normalização CRLF/LF, truncamento UTF-8 seguro, `--gate` e `--cache-db` |
 | [`testar_cache.nim`](avaliador/testar_cache.nim) | Suíte de testes de invariância de prefixo, Gate 0, Nível 0, UTF-8 e `mbvm.exe` (**9/9 OK**) |
+| [`testar_cli.nim`](avaliador/testar_cli.nim) | Suíte de caixa-preta da CLI: ciclo `prompt → check → bundle → record → status → next`, Gate 0 e cache (**5/5 OK**) |
 | [`medir_cache.nim`](avaliador/medir_cache.nim) e [`medir_mbvm_cache.nim`](avaliador/medir_mbvm_cache.nim) | Benchmarks de economia de tokens e integração com `mbvm-db` |
 | [`harness_cientifico.nim`](avaliador/harness_cientifico.nim) e [`estatistica.nim`](avaliador/estatistica.nim) | Harness duplo-cego e análise estatística exata (teste de sinais, Wilcoxon exato, IC 95%, Cohen's $d$) |
 
-### Como compilar e rodar
+### Como compilar e rodar os testes
 
-```powershell
-nim c --mm:orc -d:release -o:avaliador/avaliar_prompt.exe avaliador/avaliar_prompt.nim
-nim c --mm:orc -d:release -o:avaliador/testar_avaliador.exe avaliador/testar_avaliador.nim
-.\avaliador\testar_avaliador.exe
+Um comando, Linux e Windows (CI roda os dois a cada push/PR):
 
-nim c --mm:orc -d:release -o:avaliador/montar_pacote_cego.exe avaliador/montar_pacote_cego.nim
-nim c --mm:orc -d:release -o:avaliador/testar_cache.exe avaliador/testar_cache.nim
-.\avaliador\testar_cache.exe
+```bash
+nimble test   # compila as ferramentas em bin/ e roda as 3 suítes
 ```
+
+Ou compile uma ferramenta só: `nim c --mm:orc -d:release -o:bin/corretor-cego src/corretor_cego.nim`.
 
 ---
 

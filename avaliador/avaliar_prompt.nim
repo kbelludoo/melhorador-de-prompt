@@ -1,19 +1,19 @@
 import std/[os, strutils, unicode, json, sets, sequtils]
 
 type
-  AvaliacaoResult = object
-    arquivo: string
-    nota: int
-    estrutura: int
-    verificabilidade: int
-    antiVagueza: int
-    metricasCount: int
-    termosVagos: seq[string]
-    graves: seq[string]
-    medios: seq[string]
-    menores: seq[string]
-    cacheHigieneOk: bool
-    cacheAviso: string
+  AvaliacaoResult* = object
+    arquivo*: string
+    nota*: int
+    estrutura*: int
+    verificabilidade*: int
+    antiVagueza*: int
+    metricasCount*: int
+    termosVagos*: seq[string]
+    graves*: seq[string]
+    medios*: seq[string]
+    menores*: seq[string]
+    cacheHigieneOk*: bool
+    cacheAviso*: string
 
 proc stripBom(s: string): string =
   if s.startsWith("\xEF\xBB\xBF"):

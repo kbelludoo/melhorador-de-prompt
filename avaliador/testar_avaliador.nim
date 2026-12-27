@@ -6,12 +6,31 @@ type
     caminho: string
     esperaVago: bool
 
-let avaliadorExe = getAppDir() / "avaliar_prompt.exe"
-if not fileExists(avaliadorExe):
-  stderr.writeLine("Erro: avaliador_prompt.exe nao encontrado em " & avaliadorExe)
-  quit(1)
+proc acharRaiz(): string =
+  ## Raiz do repo sem depender de onde o binario de teste foi compilado.
+  for cand in [parentDir(parentDir(currentSourcePath())),
+               parentDir(getAppDir()), getAppDir(), getCurrentDir()]:
+    if dirExists(cand / "casos"):
+      return cand
+  return parentDir(parentDir(currentSourcePath()))
 
-let raiz = parentDir(getAppDir())
+proc acharExe(nome, envVar, raiz: string): string =
+  ## Aceita binario com ou sem .exe, em bin/, avaliador/ ou ao lado do teste.
+  let doEnv = getEnv(envVar)
+  if doEnv.len > 0 and fileExists(doEnv):
+    return doEnv
+  for dir in [getAppDir(), raiz / "bin", raiz / "avaliador", raiz]:
+    for ext in ["", ".exe"]:
+      let cand = dir / (nome & ext)
+      if fileExists(cand):
+        return cand
+  return ""
+
+let raiz = acharRaiz()
+let avaliadorExe = acharExe("avaliar_prompt", "AVALIADOR_EXE", raiz)
+if avaliadorExe.len == 0:
+  stderr.writeLine("Erro: avaliar_prompt nao encontrado (compile com `nimble test` ou defina AVALIADOR_EXE)")
+  quit(1)
 let casos = @[
   CasoTeste(nome: "01-csv-resumo (vago)", caminho: raiz / "casos" / "01-csv-resumo" / "pedido-vago.txt", esperaVago: true),
   CasoTeste(nome: "02-log-alerta (vago)", caminho: raiz / "casos" / "02-log-alerta" / "pedido-vago.txt", esperaVago: true),
