@@ -1,23 +1,10 @@
-import std/[asynchttpserver, asyncdispatch, json, strutils, os, osproc, streams]
-import avaliar_prompt
+import std/[asynchttpserver, asyncdispatch, json, strutils, os]
+import avaliar_prompt, tokens
 
 const page = staticRead("index.html")
 let port = if paramCount() == 0: 18768 else: parseInt(paramStr(1))
 if port notin 1024..65535: quit("Porta inválida", 1)
 proc address(): string = "127.0.0.1:" & $port
-
-proc optimize(text: string): JsonNode =
-  if paramCount() != 2 or not fileExists(paramStr(2)):
-    raise newException(ValueError, "Inicie web com a porta e o caminho do Python com tiktoken.")
-  let child = startProcess(absolutePath(paramStr(2)),
-    args = ["-I", getAppDir() / "tokens.py", "-", "--otimizar"], options = {})
-  defer: child.close()
-  child.inputStream.write(text)
-  child.inputStream.close()
-  let answer = child.outputStream.readAll()
-  if child.waitForExit() notin [0, 2] or not answer.startsWith("{"):
-    raise newException(ValueError, "Confira o tokenizador, o pedido e o binário avaliar_prompt.")
-  result = parseJson(answer)
 
 proc handle(req: Request) {.async, gcsafe.} =
   let host = address()
@@ -36,7 +23,12 @@ proc handle(req: Request) {.async, gcsafe.} =
       return
     headers["Content-Type"] = "application/json; charset=utf-8"
     try:
-      let data = if req.url.path == "/otimizar": optimize(req.body) else: refine(req.body)
+      let data = if req.url.path == "/otimizar":
+                     (block:
+                        var r: JsonNode
+                        {.cast(gcsafe).}: r = tokens.optimize(req.body)
+                        r)
+                   else: refine(req.body)
       await req.respond(Http200, $data, headers)
     except ValueError as e:
       await req.respond(Http400, $(%*{"erro":e.msg}), headers)
