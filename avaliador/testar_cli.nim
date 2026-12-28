@@ -96,6 +96,25 @@ suite "corretor-cego CLI":
     check nx.code == 0
     check nx.outp.strip().splitLines()[0] == "2"
 
+  test "record --audit-key grava na chave das fontes, bundle puro nao acerta":
+    let pedido = tmpDir / "pedido-auditkey.md"
+    let evid = tmpDir / "evidencia-auditkey.md"
+    let cacheDb = tmpDir / "vereditos-auditkey.jsonl"
+    let rodadas = tmpDir / "rodadas-auditkey.md"
+    for f in [cacheDb, rodadas]:
+      if fileExists(f): removeFile(f)
+    writeFile(pedido, readFile(raiz / "casos" / "01-csv-resumo" / "pedido-refinado.md"))
+    writeFile(evid, "testes passaram")
+    let rec = run(["record", "--pedido", pedido, "--evidencia", evid,
+                   "--rodada", "1", "--veredito", "APROVADA",
+                   "--audit-key", "chave-com-fontes-x",
+                   "--cache-db", cacheDb, "--rodadas", rodadas])
+    check rec.code == 0
+    check "chave-com-fontes-x" in readFile(rodadas)
+    let b = run(["bundle", "--pedido", pedido, "--evidencia", evid,
+                 "--rodada", "2", "--cache-db", cacheDb])
+    check b.code == 0
+
   test "status aceita veredito APROVADO (masculino) e rejeita REPROVADO":
     let dir = getTempDir() / "corretor-cego-teste-status"
     createDir(dir)

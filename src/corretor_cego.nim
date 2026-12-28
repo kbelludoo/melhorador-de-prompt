@@ -19,7 +19,7 @@ import ../avaliador/avaliar_prompt
 import ../avaliador/montar_pacote_cego
 import ../avaliador/pesquisa
 
-const Versao = "0.2.0"
+const Versao = "0.3.0"
 
 proc ajuda() =
   echo """corretor-cego """ & Versao & """ — Protocolo Corretor Cego
@@ -31,7 +31,7 @@ Uso:
                        [--gate pass|fail] [--cache-db vereditos.jsonl] [--json-stats]
                        [--pesquisa "<consulta>"] [--nivel rapida|profunda]
   corretor-cego record --pedido X --evidencia Y --rodada N --veredito "..."
-                       [--cache-db vereditos.jsonl] [--rodadas trabalho/rodadas.md]
+                       [--cache-db vereditos.jsonl] [--rodadas trabalho/rodadas.md] [--audit-key CHAVE]
   corretor-cego pesquisa "<consulta>" [--max 5] [--json] [--nivel rapida|profunda] [--mercado en-US] [--out fontes.md]
   corretor-cego next [--rodadas trabalho/rodadas.md]
   corretor-cego status [--rodadas trabalho/rodadas.md]
@@ -193,17 +193,8 @@ proc cmdBundle(o: Opcoes): int =
     stderr.writeLine("GATE_FAIL: corrija falhas deterministicas antes de acionar o critico cego.")
     return 2
   let pacote = pacoteDasOpcoes(o)
-  let cacheDb = o.opt("cache-db", "trabalho" / "cache-vereditos.jsonl")
-  let salvo = buscarVeredito(cacheDb, pacote.auditKey)
-  if salvo.len > 0:
-    if "json-stats" in o.flags:
-      echo $(%*{"local_cache_hit": true, "veredito_cache": salvo,
-                "audit_key": pacote.auditKey, "prefix_sha1": pacote.prefixSha1,
-                "prefix_bytes": pacote.prefixBytes, "total_bytes": pacote.totalBytes})
-    else:
-      echo "CACHE_LOCAL_HIT: ", salvo
-    return 3
   var documento = pacote.fullDoc
+  var fontesMd = ""
   let consulta = o.opt("pesquisa")
   if consulta.len > 0:
     try:
@@ -212,21 +203,34 @@ proc cmdBundle(o: Opcoes): int =
         stderr.writeLine("Erro: --nivel deve ser rapida ou profunda")
         return 1
       var fontes = pesquisar(consulta, parseInt(o.opt("max", "5")), o.opt("mercado", "en-US"))
-      if profundo: aprofundar(fontes, consulta)
+      if profundo:
+        aprofundar(fontes, consulta)
+        fontes.add(fonteWikipedia(consulta))
       if fontes.len == 0:
         stderr.writeLine("Erro: nenhum resultado para: " & consulta)
         return 1
-      documento.add("\nFONTES DA INTERNET (evidencia adicional, conferir URLs)\n\n" &
-                    formatarMarkdown(consulta, fontes))
+      (documento, fontesMd) = anexarFontes(documento, consulta, fontes)
     except CatchableError as e:
       stderr.writeLine("Erro: " & e.msg)
       return 1
+  # Chave de cache inclui as fontes: fontes diferentes, auditoria nova.
+  let chave = chaveComFontes(pacote.auditKey, fontesMd)
+  let cacheDb = o.opt("cache-db", "trabalho" / "cache-vereditos.jsonl")
+  let salvo = buscarVeredito(cacheDb, chave)
+  if salvo.len > 0:
+    if "json-stats" in o.flags:
+      echo $(%*{"local_cache_hit": true, "veredito_cache": salvo,
+                "audit_key": chave, "prefix_sha1": pacote.prefixSha1,
+                "prefix_bytes": pacote.prefixBytes, "total_bytes": pacote.totalBytes})
+    else:
+      echo "CACHE_LOCAL_HIT: ", salvo
+    return 3
   let outPath = o.opt("out")
   if outPath.len > 0:
     if parentDir(outPath).len > 0: createDir(parentDir(outPath))
     writeFile(outPath, documento)
   if "json-stats" in o.flags:
-    echo $(%*{"local_cache_hit": false, "audit_key": pacote.auditKey,
+    echo $(%*{"local_cache_hit": false, "audit_key": chave,
               "prefix_sha1": pacote.prefixSha1,
               "prefix_bytes": pacote.prefixBytes,
               "prefix_tokens_est": pacote.prefixTokensEst,
@@ -234,7 +238,7 @@ proc cmdBundle(o: Opcoes): int =
               "total_bytes": pacote.totalBytes,
               "total_tokens_est": pacote.totalTokensEst})
   elif outPath.len > 0:
-    echo &"Pacote cego gerado: {outPath} | prefix_bytes={pacote.prefixBytes} (~{pacote.prefixTokensEst} tokens, cache_eligible={pacote.cacheEligible}) | total_bytes={pacote.totalBytes}"
+    echo &"Pacote cego gerado: {outPath} | audit_key={chave} | prefix_bytes={pacote.prefixBytes} (~{pacote.prefixTokensEst} tokens, cache_eligible={pacote.cacheEligible}) | total_bytes={pacote.totalBytes}"
   else:
     echo documento
   return 0
@@ -279,13 +283,20 @@ proc cmdRecord(o: Opcoes): int =
     return 1
   let pacote = pacoteDasOpcoes(o)
   let cacheDb = o.opt("cache-db", "trabalho" / "cache-vereditos.jsonl")
-  let gravou = registrarVeredito(cacheDb, pacote, veredito)
+  # --audit-key: chave efetiva impressa pelo bundle (inclui fontes de
+  # pesquisa quando houve --pesquisa); sem ela, chave do pacote puro.
+  let chave = o.opt("audit-key", pacote.auditKey)
+  if o.opt("audit-key").len == 0:
+    stderr.writeLine("Aviso: sem --audit-key, gravando na chave do pacote puro. " &
+      "Se o bundle usou --pesquisa, passe --audit-key com a chave impressa pelo bundle.")
+  let gravou = registrarVereditoChave(cacheDb, chave, pacote.prefixSha1,
+                                      veredito)
   let rodadas = o.opt("rodadas", "trabalho" / "rodadas.md")
   if parentDir(rodadas).len > 0: createDir(parentDir(rodadas))
   if not fileExists(rodadas):
     writeFile(rodadas, "# Rodadas do critico cego\n\n| Rodada | Veredito | Chave |\n|---|---|---|\n")
   let f = open(rodadas, fmAppend)
-  f.writeLine(&"| Rodada {o.opt(\"rodada\")} | {veredito} | {pacote.auditKey} |")
+  f.writeLine(&"| Rodada {o.opt(\"rodada\")} | {veredito} | {chave} |")
   f.close()
   echo if gravou: "Veredito registrado: " & veredito
        else: "Veredito ja existia no cache; rodada anotada em " & rodadas

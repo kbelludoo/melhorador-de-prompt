@@ -127,6 +127,14 @@ proc fontesJson*(consulta: string, fontes: seq[Fonte]): JsonNode =
     arr.add(%*{"titulo": f.titulo, "url": f.url, "trecho": f.trecho})
   %*{"consulta": consulta, "fontes": arr}
 
+proc anexarFontes*(documento, consulta: string, fontes: seq[Fonte]):
+    tuple[documento, fontesMd: string] =
+  ## Anexa as fontes ao pacote (puro, testavel sem rede). Usado pelo
+  ## bundle --pesquisa, inclusive com a fonte Wikipedia do nivel profunda.
+  let md = formatarMarkdown(consulta, fontes)
+  (documento & "\nFONTES DA INTERNET (evidencia adicional, conferir URLs)\n\n" & md, md)
+
+
 
 proc textoPagina(html: string): string =
   ## HTML -> texto corrido sem script/style.

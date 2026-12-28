@@ -30,6 +30,10 @@ Consulte [regras, resultados e limites](biblioteca/otimizacao-semantica/README.m
 
 Busca fontes reais sem chave de API (Bing RSS, via curl/wget do sistema) e devolve título, URL e trecho numerados, para citar como evidência no pedido ou no pacote do crítico cego. Fonte é evidência citada, não verdade: confira a URL antes de afirmar. Sem rede, o comando falha com erro claro e exit 1.
 
+Parâmetros: `--nivel rapida|profunda` (profunda lê as páginas e soma Wikipedia/Wikidata, incluindo versão estável com data), `--mercado en-US|pt-BR`, `--max N`, `--json`, `--out arquivo`.
+
+**Medição A/B (6 perguntas factuais, juiz cego 0–10):** só com snippet do Bing, respostas com pesquisa tiraram 6,00 contra 6,17 sem pesquisa (empate técnico). Com `--nivel profunda` (páginas lidas + Wikipedia/Wikidata), **9,83 contra 5,83** — a pesquisa vence onde a memória do modelo está desatualizada. Citações inventadas: 0.
+
 ## Experimente o refinador local
 
 Na raiz do projeto, com Nim 2.4.2 e um compilador C, rode no PowerShell
