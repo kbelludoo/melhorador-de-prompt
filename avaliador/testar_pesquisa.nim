@@ -73,3 +73,14 @@ suite "pesquisa (parser e formatacao, sem rede)":
     check lerCacheFontes(caminho, agora = 1_000_000.0 + TtlFontesSegundos.float + 1).len == 0
     check lerCacheFontes(dir / "inexistente.json").len == 0
     removeDir(dir)
+
+  test "sem-cache-fontes ignora cache populado sem rede":
+    let dir = getTempDir() / "cc-sem-cache-teste"
+    createDir(dir)
+    let caminho = caminhoCacheFontes("nim", "rapida", "en-US", 5, dir)
+    gravarCacheFontes(caminho,
+      @[Fonte(titulo: "Marcador", url: "https://exemplo.invalid/",
+              trecho: "cache")])
+    check fontesDoCacheSePermitido(caminho, usarCache = true).len == 1
+    check fontesDoCacheSePermitido(caminho, usarCache = false).len == 0
+    removeDir(dir)

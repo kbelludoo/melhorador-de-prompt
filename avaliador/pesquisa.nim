@@ -279,14 +279,19 @@ proc lerCacheFontes*(caminho: string, agora = epochTime(),
   except CatchableError:
     result = @[]
 
+proc fontesDoCacheSePermitido*(caminho: string,
+                               usarCache: bool): seq[Fonte] =
+  ## Decisao pura do --sem-cache-fontes: flag ligada ignora o cache
+  ## mesmo populado (forca rede); desligada le o cache se valido.
+  if usarCache: lerCacheFontes(caminho) else: @[]
+
 proc obterFontes*(consulta: string, maximo = 5, mercado = "en-US",
                   profundo = false, usarCache = true): seq[Fonte] =
   ## Cache primeiro (TTL 6h); rede so no miss ou com usarCache=false.
   let nivel = if profundo: "profunda" else: "rapida"
   let caminho = caminhoCacheFontes(consulta, nivel, mercado, maximo)
-  if usarCache:
-    let salvas = lerCacheFontes(caminho)
-    if salvas.len > 0: return salvas
+  let salvas = fontesDoCacheSePermitido(caminho, usarCache)
+  if salvas.len > 0: return salvas
   result = pesquisar(consulta, maximo, mercado)
   if profundo:
     aprofundar(result, consulta)
