@@ -239,3 +239,58 @@ proc fonteWikipedia*(consulta: string): seq[Fonte] =
                        trecho: trecho)]
   except CatchableError:
     result = @[]
+
+# --- Cache de fontes por consulta+nivel+mercado (TTL 6h) ---
+# Bundle repetido nao deve buscar na rede nem mudar a audit_key a cada
+# execucao: fontes iguais dentro do TTL, chave estavel, hit de verdade.
+
+import std/[sha1, times]
+
+const TtlFontesSegundos* = 6 * 60 * 60
+
+proc dirCacheFontes*(): string =
+  let base = getEnv("CORRETOR_CEGO_CACHE_DIR")
+  if base.len > 0: base / "fontes"
+  else: getHomeDir() / ".cache" / "corretor-cego" / "fontes"
+
+proc caminhoCacheFontes*(consulta, nivel, mercado: string, maximo: int,
+                         dir = ""): string =
+  let chave = $secureHash(consulta & "|" & nivel & "|" & mercado & "|" & $maximo)
+  (if dir.len > 0: dir else: dirCacheFontes()) / (chave & ".json")
+
+proc gravarCacheFontes*(caminho: string, fontes: seq[Fonte],
+                        agora = epochTime()) =
+  if parentDir(caminho).len > 0: createDir(parentDir(caminho))
+  var arr = newJArray()
+  for f in fontes:
+    arr.add(%*{"titulo": f.titulo, "url": f.url, "trecho": f.trecho})
+  writeFile(caminho, $(%*{"gravado_em": agora, "fontes": arr}))
+
+proc lerCacheFontes*(caminho: string, agora = epochTime(),
+                     ttl = TtlFontesSegundos.float): seq[Fonte] =
+  ## Vazio se ausente, corrompido ou expirado.
+  try:
+    if not fileExists(caminho): return @[]
+    let j = parseJson(readFile(caminho))
+    if agora - j{"gravado_em"}.getFloat() > ttl: return @[]
+    for f in j{"fontes"}:
+      result.add(Fonte(titulo: f{"titulo"}.getStr(), url: f{"url"}.getStr(),
+                       trecho: f{"trecho"}.getStr()))
+  except CatchableError:
+    result = @[]
+
+proc obterFontes*(consulta: string, maximo = 5, mercado = "en-US",
+                  profundo = false, usarCache = true): seq[Fonte] =
+  ## Cache primeiro (TTL 6h); rede so no miss ou com usarCache=false.
+  let nivel = if profundo: "profunda" else: "rapida"
+  let caminho = caminhoCacheFontes(consulta, nivel, mercado, maximo)
+  if usarCache:
+    let salvas = lerCacheFontes(caminho)
+    if salvas.len > 0: return salvas
+  result = pesquisar(consulta, maximo, mercado)
+  if profundo:
+    aprofundar(result, consulta)
+    result.add(fonteWikipedia(consulta))
+  if result.len > 0:
+    try: gravarCacheFontes(caminho, result)
+    except CatchableError: discard
