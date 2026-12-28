@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Chave de cache do `bundle` agora inclui as fontes de pesquisa (fontes diferentes nao dao cache hit falso); `record --audit-key` grava o veredito na chave efetiva impressa pelo bundle. `bundle --pesquisa --nivel profunda` tambem anexa Wikipedia/Wikidata, igual ao comando `pesquisa`.
+- Versao 0.3.0 (pesquisa na internet do P7).
+
+## 0.3.0
+
 - Pesquisa na internet em Nim puro: `corretor-cego pesquisa "<consulta>" [--max N] [--json] [--out arquivo]` busca fontes reais (Bing RSS, sem chave, via curl/wget do sistema) e devolve Markdown numerado com título, URL e trecho, ou JSON. `bundle --pesquisa "<consulta>"` anexa as fontes como evidência adicional no pacote cego. Parser testado sem rede; busca real fora da CI.
 
 ## 0.2.0

@@ -109,6 +109,24 @@ proc buscarVeredito*(cacheDbPath, auditKey: string): string =
       discard
   return ""
 
+proc chaveComFontes*(auditKey, fontesMd: string): string =
+  ## Chave de cache que inclui as fontes de pesquisa anexadas ao pacote:
+  ## mesmo pedido/evidencia com fontes diferentes NAO pode dar cache hit.
+  if fontesMd.len == 0: return auditKey
+  toLowerAscii($secureHash(auditKey & ":fontes:" & fontesMd))
+
+proc registrarVereditoChave*(cacheDbPath, chave, prefixSha1,
+                             veredito: string): bool =
+  if buscarVeredito(cacheDbPath, chave).len > 0:
+    return false
+  if parentDir(cacheDbPath).len > 0:
+    createDir(parentDir(cacheDbPath))
+  let f = open(cacheDbPath, fmAppend)
+  f.writeLine($(%*{"key": chave, "prefix_sha1": prefixSha1,
+                   "veredito": veredito}))
+  f.close()
+  return true
+
 proc registrarVeredito*(cacheDbPath: string, pacote: PacoteResult,
                         veredito: string): bool =
   ## Grava o veredito no cache JSONL se a chave ainda nao existir.

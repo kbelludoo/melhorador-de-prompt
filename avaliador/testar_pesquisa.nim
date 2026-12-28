@@ -2,6 +2,7 @@
 ## formatacao Markdown/JSON. A busca real e manual (fora da CI).
 import std/[unittest, strutils, json]
 import pesquisa
+import montar_pacote_cego
 
 const RssFixture = """<?xml version="1.0" encoding="utf-8"?>
 <rss version="2.0"><channel>
@@ -41,3 +42,18 @@ suite "pesquisa (parser e formatacao, sem rede)":
     check j["consulta"].getStr() == "nim"
     check j["fontes"].len == 2
     check j["fontes"][0]["url"].getStr() == "https://nim-lang.org/"
+
+  test "chave de cache muda com as fontes e nao sem fontes":
+    check chaveComFontes("abc", "") == "abc"
+    check chaveComFontes("abc", "fontes A") != "abc"
+    check chaveComFontes("abc", "fontes A") != chaveComFontes("abc", "fontes B")
+    check chaveComFontes("abc", "fontes A") == chaveComFontes("abc", "fontes A")
+
+  test "anexarFontes poe fontes no pacote e devolve markdown p/ chave":
+    let fontes = @[Fonte(titulo: "Nim (Wikipedia)", url: "https://en.wikipedia.org/wiki/Nim",
+                         trecho: "versao estavel 2.4.4")]
+    let (doc, md) = anexarFontes("PACOTE", "nim", fontes)
+    check "FONTES DA INTERNET" in doc
+    check "Nim (Wikipedia)" in doc
+    check md in doc
+    check chaveComFontes("abc", md) != "abc"
