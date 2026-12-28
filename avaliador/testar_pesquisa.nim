@@ -1,6 +1,6 @@
 ## Testes da pesquisa na internet sem rede: parser RSS sobre fixture,
 ## formatacao Markdown/JSON. A busca real e manual (fora da CI).
-import std/[unittest, strutils, json]
+import std/[unittest, strutils, json, os]
 import pesquisa
 import montar_pacote_cego
 
@@ -57,3 +57,19 @@ suite "pesquisa (parser e formatacao, sem rede)":
     check "Nim (Wikipedia)" in doc
     check md in doc
     check chaveComFontes("abc", md) != "abc"
+
+  test "cache de fontes grava, le e expira sem rede":
+    let dir = getTempDir() / "cc-cache-fontes-teste"
+    createDir(dir)
+    let caminho = caminhoCacheFontes("nim versao", "profunda", "en-US", 5, dir)
+    check caminho == caminhoCacheFontes("nim versao", "profunda", "en-US", 5, dir)
+    check caminho != caminhoCacheFontes("nim versao", "rapida", "en-US", 5, dir)
+    let fontes = @[Fonte(titulo: "Nim", url: "https://nim-lang.org/",
+                         trecho: "2.4.4")]
+    gravarCacheFontes(caminho, fontes, agora = 1_000_000.0)
+    let lidas = lerCacheFontes(caminho, agora = 1_000_100.0)
+    check lidas.len == 1
+    check lidas[0].trecho == "2.4.4"
+    check lerCacheFontes(caminho, agora = 1_000_000.0 + TtlFontesSegundos.float + 1).len == 0
+    check lerCacheFontes(dir / "inexistente.json").len == 0
+    removeDir(dir)

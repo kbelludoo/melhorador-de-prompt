@@ -29,9 +29,10 @@ Uso:
   corretor-cego check <arquivo|-> [--json] [--min 80] [--explain]
   corretor-cego bundle --pedido X --evidencia Y --rodada N [--out pacote.md]
                        [--gate pass|fail] [--cache-db vereditos.jsonl] [--json-stats]
-                       [--pesquisa "<consulta>"] [--nivel rapida|profunda]
+                       [--pesquisa "<consulta>"] [--nivel rapida|profunda] [--sem-cache-fontes]
   corretor-cego record --pedido X --evidencia Y --rodada N --veredito "..."
                        [--cache-db vereditos.jsonl] [--rodadas trabalho/rodadas.md] [--audit-key CHAVE]
+                       [--pesquisa "<consulta>"] [--nivel rapida|profunda] [--sem-cache-fontes]
   corretor-cego pesquisa "<consulta>" [--max 5] [--json] [--nivel rapida|profunda] [--mercado en-US] [--out fontes.md]
   corretor-cego next [--rodadas trabalho/rodadas.md]
   corretor-cego status [--rodadas trabalho/rodadas.md]
@@ -54,7 +55,7 @@ proc parseOpcoes(args: seq[string]): Opcoes =
       let eq = corpo.find('=')
       if eq >= 0:
         result.pares.add((corpo[0 ..< eq], corpo[eq + 1 .. ^1]))
-      elif corpo in ["json", "json-stats", "help", "explain", "profundo"]:
+      elif corpo in ["json", "json-stats", "help", "explain", "profundo", "sem-cache-fontes"]:
         result.flags.add(corpo)
       else:
         if i + 1 >= args.len:
@@ -184,6 +185,14 @@ proc nivelProfundo(o: Opcoes): tuple[ok, profundo: bool] =
   of "profunda": (true, true)
   else: (false, false)
 
+proc fontesDasOpcoes(o: Opcoes, consulta: string): seq[Fonte] =
+  ## Fontes com cache TTL; levanta ValueError se --nivel invalido.
+  let (nivelOk, profundo) = nivelProfundo(o)
+  if not nivelOk:
+    raise newException(ValueError, "--nivel deve ser rapida ou profunda")
+  obterFontes(consulta, parseInt(o.opt("max", "5")), o.opt("mercado", "en-US"),
+              profundo, usarCache = "sem-cache-fontes" notin o.flags)
+
 proc cmdBundle(o: Opcoes): int =
   let gate = o.opt("gate", "pass").toLowerAscii()
   if gate notin ["pass", "fail"]:
@@ -198,14 +207,7 @@ proc cmdBundle(o: Opcoes): int =
   let consulta = o.opt("pesquisa")
   if consulta.len > 0:
     try:
-      let (nivelOk, profundo) = nivelProfundo(o)
-      if not nivelOk:
-        stderr.writeLine("Erro: --nivel deve ser rapida ou profunda")
-        return 1
-      var fontes = pesquisar(consulta, parseInt(o.opt("max", "5")), o.opt("mercado", "en-US"))
-      if profundo:
-        aprofundar(fontes, consulta)
-        fontes.add(fonteWikipedia(consulta))
+      let fontes = fontesDasOpcoes(o, consulta)
       if fontes.len == 0:
         stderr.writeLine("Erro: nenhum resultado para: " & consulta)
         return 1
@@ -251,20 +253,13 @@ proc cmdPesquisa(o: Opcoes): int =
   let maximo = parseInt(o.opt("max", "5"))
   var fontes: seq[Fonte]
   try:
-    fontes = pesquisar(consulta, maximo, o.opt("mercado", "en-US"))
+    fontes = fontesDasOpcoes(o, consulta)
   except CatchableError as e:
     stderr.writeLine("Erro: " & e.msg)
     return 1
   if fontes.len == 0:
     stderr.writeLine("Erro: nenhum resultado para: " & consulta)
     return 1
-  let (nivelOk, profundo) = nivelProfundo(o)
-  if not nivelOk:
-    stderr.writeLine("Erro: --nivel deve ser rapida ou profunda")
-    return 1
-  if profundo:
-    aprofundar(fontes, consulta)
-    fontes.add(fonteWikipedia(consulta))
   let texto = if "json" in o.flags: $fontesJson(consulta, fontes)
               else: formatarMarkdown(consulta, fontes)
   let outPath = o.opt("out")
@@ -285,10 +280,22 @@ proc cmdRecord(o: Opcoes): int =
   let cacheDb = o.opt("cache-db", "trabalho" / "cache-vereditos.jsonl")
   # --audit-key: chave efetiva impressa pelo bundle (inclui fontes de
   # pesquisa quando houve --pesquisa); sem ela, chave do pacote puro.
-  let chave = o.opt("audit-key", pacote.auditKey)
-  if o.opt("audit-key").len == 0:
-    stderr.writeLine("Aviso: sem --audit-key, gravando na chave do pacote puro. " &
-      "Se o bundle usou --pesquisa, passe --audit-key com a chave impressa pelo bundle.")
+  var chave = o.opt("audit-key", pacote.auditKey)
+  if o.opt("audit-key").len == 0 and o.opt("pesquisa").len > 0:
+    # Deriva a mesma chave do bundle: fontes (cache TTL) entram no hash.
+    try:
+      let fontes = fontesDasOpcoes(o, o.opt("pesquisa"))
+      if fontes.len == 0:
+        stderr.writeLine("Erro: nenhum resultado para: " & o.opt("pesquisa"))
+        return 1
+      let (_, fontesMd) = anexarFontes(pacote.fullDoc, o.opt("pesquisa"), fontes)
+      chave = chaveComFontes(pacote.auditKey, fontesMd)
+    except CatchableError as e:
+      stderr.writeLine("Erro: " & e.msg)
+      return 1
+  elif o.opt("audit-key").len == 0:
+    stderr.writeLine("Aviso: sem --audit-key nem --pesquisa, gravando na chave do pacote puro. " &
+      "Se o bundle usou --pesquisa, repita --pesquisa/--nivel aqui ou passe --audit-key.")
   let gravou = registrarVereditoChave(cacheDb, chave, pacote.prefixSha1,
                                       veredito)
   let rodadas = o.opt("rodadas", "trabalho" / "rodadas.md")
