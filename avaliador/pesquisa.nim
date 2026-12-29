@@ -175,13 +175,28 @@ proc linhaReferencia(texto: string): string =
   PrefixoReferencia &
     strutils.splitWhitespace(texto).join(" ").replace("<", "(").replace(">", ")") & "\n"
 
+proc ehWikipedia(f: Fonte): bool =
+  ## Wikipedia/Wikidata pela URL (o titulo tambem marca "(Wikipedia pt)").
+  let u = f.url.toLowerAscii()
+  ".wikipedia.org/" in u or "wikidata.org/" in u or
+    "(wikipedia" in f.titulo.toLowerAscii()
+
 proc prePreencherEscopo*(documento: string, fontes: seq[Fonte]): string =
   ## Pre-preenche ESCOPO/CENA com um fato citado por fonte (trecho,
   ## titulo e URL), cada um na linha ignorada pelo avaliador. O
   ## placeholder do molde continua: confirmar o fato e reescrever
   ## sem o prefixo e o passo humano que faz a secao pontuar.
-  var fatos = ""
+  ## Wikipedia/Wikidata primeiro e so ela: o Bing em ingles poe o
+  ## jogo de cartas UNO antes do Fiat Uno da Wikipedia pt, e fato
+  ## errado no ESCOPO contamina o pedido. Bing so entra no ESCOPO
+  ## quando nao ha Wikipedia; as demais fontes seguem anexadas como
+  ## referencia no fim do documento.
+  var escolhidas: seq[Fonte] = @[]
   for f in fontes:
+    if f.ehWikipedia: escolhidas.add(f)
+  if escolhidas.len == 0: escolhidas = fontes
+  var fatos = ""
+  for f in escolhidas:
     let fato = if f.trecho.strip().len > 0: f.trecho.strip()
                else: f.titulo.strip()
     var curto = fato
