@@ -1,5 +1,5 @@
 import std/[strutils, unicode, json, sets, sequtils, tables, algorithm]
-when isMainModule: import std/os
+when isMainModule: import std/os, ambiente
 
 type
   AvaliacaoResult* = object
@@ -797,7 +797,7 @@ when isMainModule:
     let arg = paramStr(i)
     if arg in ["-h", "--help"]:
       echo usage
-      quit(0)
+      sairCli(0)
     elif arg == "--refinar":
       refining = true
     elif arg == "--json":
@@ -805,34 +805,34 @@ when isMainModule:
     elif path.len == 0:
       path = arg
     else:
-      stderr.writeLine(usage)
-      quit(1)
+      escreverErro(usage)
+      sairCli(1)
 
   if path.len == 0 or (path != "-" and not fileExists(path)):
-    stderr.writeLine("Erro: informe um arquivo existente. ", usage)
-    quit(1)
+    escreverErro("Erro: informe um arquivo existente. " & usage)
+    sairCli(1)
 
   var source: string
   try:
     source = stripBom(if path == "-": stdin.readAll() else: readFile(path))
   except IOError:
-    stderr.writeLine("Erro ao ler o arquivo.")
-    quit(1)
+    escreverErro("Erro ao ler o arquivo.")
+    sairCli(1)
   if validateUtf8(source) != -1:
-    stderr.writeLine("Erro: arquivo fora de UTF-8.")
-    quit(1)
+    escreverErro("Erro: arquivo fora de UTF-8.")
+    sairCli(1)
   if refining:
     try:
       let data = refine(source)
       if asJson: echo data
       else:
         echo data["refinado"].getStr
-        for item in data["conflitos"]: stderr.writeLine(item.getStr)
-        for item in data["pendencias"]: stderr.writeLine(item.getStr)
-      quit(if data["conflitos"].len > 0: 2 else: 0)
+        for item in data["conflitos"]: escreverErro(item.getStr)
+        for item in data["pendencias"]: escreverErro(item.getStr)
+      sairCli(if data["conflitos"].len > 0: 2 else: 0)
     except ValueError as e:
-      stderr.writeLine(e.msg)
-      quit(1)
+      escreverErro(e.msg)
+      sairCli(1)
   let res = analyze(source, path)
   if asJson:
     echo report(res)
@@ -849,3 +849,4 @@ when isMainModule:
     for g in res.graves: echo "  [GRAVE] ", g
     for m in res.medios: echo "  [MEDIO] ", m
     for mn in res.menores: echo "  [MENOR] ", mn
+  sairCli(0)

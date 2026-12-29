@@ -1,4 +1,5 @@
 import std/[os, strutils, sha1, json, strformat, parseopt, math]
+import ambiente  # trava entre processos + escrita atomica
 
 const
   Delimiter = "--- INICIO DO BLOCO VARIAVEL (NAO CACHEADO) ---"
@@ -127,18 +128,29 @@ proc montarPacote*(pedidoPath, evidenciaPath: string, rodada, maxEvid: int): Pac
   )
 
 proc buscarVeredito*(cacheDbPath, auditKey: string): string =
-  ## Devolve o veredito salvo para a chave, ou "" se nao houver (Nivel 0).
+  ## Devolve o veredito salvo para a chave, ou "" se nao houver
+  ## (Nivel 0). Le em fluxo (cache-db grande nao vai inteiro p/ a
+  ## memoria) e so parseia a linha candidata (a que cita a chave):
+  ## com 200 mil linhas, parsear tudo custava ~250 ms por chamada
+  ## e alargava a janela da corrida do record. Linha truncada/
+  ## corrompida (outro processo no meio do append) e pulada, e
+  ## arquivo que some entre o fileExists e a abertura e miss,
+  ## nao erro.
   if cacheDbPath.len == 0 or not fileExists(cacheDbPath):
     return ""
-  for line in readFile(cacheDbPath).splitLines():
-    let t = line.strip()
-    if t.len == 0: continue
-    try:
-      let j = parseJson(t)
-      if j{"key"}.getStr() == auditKey:
-        return j{"veredito"}.getStr()
-    except CatchableError:
-      discard
+  try:
+    for line in lines(cacheDbPath):
+      if auditKey notin line: continue
+      let t = line.strip()
+      if t.len == 0: continue
+      try:
+        let j = parseJson(t)
+        if j.kind == JObject and j{"key"}.getStr() == auditKey:
+          return j{"veredito"}.getStr()
+      except CatchableError:
+        discard
+  except CatchableError:
+    return ""
   return ""
 
 proc chaveComFontes*(auditKey, fontesMd: string): string =
@@ -149,33 +161,29 @@ proc chaveComFontes*(auditKey, fontesMd: string): string =
 
 proc registrarVereditoChave*(cacheDbPath, chave, prefixSha1,
                              veredito: string): bool =
+  ## Grava o veredito no cache JSONL se a chave ainda nao existir.
+  ## Devolve true se gravou, false se ja existia. Conferir+anexar
+  ## roda sob trava exclusiva entre processos: 20 `record` ao
+  ## mesmo tempo na mesma chave gravavam 20 linhas duplicadas
+  ## (todos conferiam antes de qualquer um anexar; ciclo 27).
+  ## A conferencia rapida fora da trava evita travar no hit comum.
   if buscarVeredito(cacheDbPath, chave).len > 0:
     return false
-  if parentDir(cacheDbPath).len > 0:
-    createDir(parentDir(cacheDbPath))
+  let trava = adquirirTravaArquivo(cacheDbPath)
+  defer: liberarTravaArquivo(trava)
+  if buscarVeredito(cacheDbPath, chave).len > 0:
+    return false
   let f = open(cacheDbPath, fmAppend)
+  defer: f.close()
   f.writeLine($(%*{"key": chave, "prefix_sha1": prefixSha1,
                    "veredito": veredito}))
-  f.close()
+  f.flushFile()
   return true
 
 proc registrarVeredito*(cacheDbPath: string, pacote: PacoteResult,
                         veredito: string): bool =
-  ## Grava o veredito no cache JSONL se a chave ainda nao existir.
-  ## Devolve true se gravou, false se ja existia.
-  if buscarVeredito(cacheDbPath, pacote.auditKey).len > 0:
-    return false
-  if parentDir(cacheDbPath).len > 0:
-    createDir(parentDir(cacheDbPath))
-  let entry = $(%*{
-    "key": pacote.auditKey,
-    "prefix_sha1": pacote.prefixSha1,
-    "veredito": veredito
-  })
-  let f = open(cacheDbPath, fmAppend)
-  f.writeLine(entry)
-  f.close()
-  return true
+  registrarVereditoChave(cacheDbPath, pacote.auditKey,
+                         pacote.prefixSha1, veredito)
 
 proc printHelp() =
   echo """Uso:
@@ -335,9 +343,7 @@ when isMainModule:
       quit(3)
 
     if outPath.len > 0:
-      if parentDir(outPath).len > 0:
-        createDir(parentDir(outPath))
-      writeFile(outPath, fullDoc)
+      gravarArquivoAtomico(outPath, fullDoc, "--out")
 
     var commonPrefixBytes = 0
     var cacheHitPct = 0.0

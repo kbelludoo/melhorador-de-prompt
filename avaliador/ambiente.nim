@@ -14,7 +14,7 @@
 ## %USERPROFILE%\.cache\corretor-cego). CORRETOR_CEGO_CACHE_DIR
 ## continua mandando nos dois.
 
-import std/os
+import std/[os, times, monotimes]
 
 proc dirCachePadrao*(home, localAppData: string, windows: bool): string =
   ## Base do cache sem a variavel de ambiente. Puro, testavel em
@@ -103,3 +103,229 @@ proc argumentosUtf8*(): seq[string] =
         result.add(utf16ParaUtf8(unidades))
       return
   commandLineParams()
+
+# --- Arquivo sob concorrencia: escrita atomica e trava exclusiva ---
+# Ciclo 27: duas CLI/web ao mesmo tempo no mesmo cache/--out/record.
+# Rename por cima e atomico no POSIX (leitor ve o velho inteiro ou o
+# novo inteiro, nunca truncado); no Windows o rename por cima falha
+# e o caminho e remover+renomear com repeticao curta (outro processo
+# pode recriar o destino na janela). Falha nao deixa .tmp orfao nem
+# destroi o arquivo anterior: o temporario e unico por processo e
+# por chamada (PID sozinho colidia em PID reusado/chamada repetida).
+
+var contadorTmp = 0
+
+proc sufixoTmpUnico*(): string =
+  inc contadorTmp
+  $getCurrentProcessId() & "-" & $contadorTmp & "-" &
+    $getMonoTime().ticks
+
+proc moverPorCima*(tmp, destino: string) =
+  ## Rename do temporario sobre o destino. Destino que e diretorio
+  ## e erro (nao apaga diretorio alheio); destino arquivo no
+  ## Windows: remove e renomeia, repetindo se outro processo
+  ## recriar o destino entre o remover e o renomear.
+  if dirExists(destino):
+    raise newException(IOError,
+      "destino e um diretorio, nao um arquivo: " & destino)
+  try:
+    moveFile(tmp, destino)
+    return
+  except OSError as e:
+    when not defined(windows):
+      # POSIX renomeia por cima: se falhou e erro de verdade
+      # (permissao/disco), remover o destino so destruiria o
+      # conteudo anterior sem conseguir gravar o novo.
+      raise newException(IOError, e.msg)
+  var ultimoErro = ""
+  for tentativa in 1 .. 5:
+    try:
+      if fileExists(destino): removeFile(destino)
+      moveFile(tmp, destino)
+      return
+    except OSError as e:
+      ultimoErro = e.msg
+      sleep(10 * tentativa)
+  raise newException(IOError, ultimoErro)
+
+proc gravarArquivoAtomico*(caminho, conteudo: string,
+                           rotulo = "arquivo") =
+  ## Grava via temporario na mesma pasta + rename: leitor
+  ## concorrente nunca ve arquivo truncado e falha no meio
+  ## preserva o conteudo anterior. Erro nomeia o rotulo (ex.:
+  ## --out) e o caminho, em vez do "cannot open" cru do sistema,
+  ## e o temporario e limpo em qualquer falha.
+  let pai = parentDir(caminho)
+  let tmp = caminho & ".tmp-" & sufixoTmpUnico()
+  try:
+    if pai.len > 0: createDir(pai)
+    writeFile(tmp, conteudo)
+    moverPorCima(tmp, caminho)
+  except CatchableError as e:
+    try:
+      if fileExists(tmp): removeFile(tmp)
+    except CatchableError:
+      discard
+    raise newException(IOError,
+      "nao consegui gravar " & rotulo & " '" & caminho &
+      "' (nada foi gravado; confira a pasta e a permissao): " & e.msg)
+
+proc utf8ParaUtf16*(texto: string): seq[uint16] =
+  ## UTF-8 -> UTF-16 (com pares substitutos), p/ CreateDirectoryW.
+  ## Byte invalido vira U+FFFD. Puro, testavel sem Windows.
+  var i = 0
+  while i < texto.len:
+    var cp = int(texto[i])
+    var largura = 1
+    if cp >= 0xC2 and cp <= 0xDF: largura = 2
+    elif cp >= 0xE0 and cp <= 0xEF: largura = 3
+    elif cp >= 0xF0 and cp <= 0xF4: largura = 4
+    if largura > 1:
+      if i + largura > texto.len:
+        cp = 0xFFFD
+        largura = 1
+      else:
+        var valor = cp and (0x7F shr largura)
+        var valido = true
+        for j in 1 ..< largura:
+          let cont = int(texto[i + j])
+          if cont < 0x80 or cont > 0xBF: valido = false
+          valor = (valor shl 6) or (cont and 0x3F)
+        let minimo = [0, 0, 0x80, 0x800, 0x10000][largura]
+        if not valido or valor < minimo or valor > 0x10FFFF or
+           (valor >= 0xD800 and valor <= 0xDFFF):
+          cp = 0xFFFD
+          largura = 1
+        else:
+          cp = valor
+    elif cp >= 0x80:
+      cp = 0xFFFD
+    if cp >= 0x10000:
+      let v = cp - 0x10000
+      result.add(uint16(0xD800 + (v shr 10)))
+      result.add(uint16(0xDC00 + (v and 0x3FF)))
+    else:
+      result.add(uint16(cp))
+    i += largura
+
+when defined(windows):
+  proc createDirectoryW(caminho: ptr uint16, seguranca: pointer): cint {.
+    importc: "CreateDirectoryW", stdcall, dynlib: "kernel32".}
+else:
+  proc mkdirPosix(caminho: cstring, modo: cint): cint {.
+    importc: "mkdir", header: "<sys/stat.h>".}
+
+proc criarDirExclusivo(caminho: string): bool =
+  ## mkdir que falha se ja existe (createDir do Nim e mkdir -p e
+  ## nao serve de trava): e a primitiva de exclusao mutua entre
+  ## processos nos dois sistemas, sem dependencia externa.
+  when defined(windows):
+    var unidades = utf8ParaUtf16(caminho)
+    unidades.add(0)
+    createDirectoryW(addr unidades[0], nil) != 0
+  else:
+    mkdirPosix(caminho.cstring, 0o777) == 0
+
+const TravaObsoletaSegundos = 30
+  ## Trava mais velha que isso e de processo que morreu no meio
+  ## (a secao critica e ler/anexar uma linha: milissegundos);
+  ## e roubada em vez de travar o record para sempre.
+
+proc adquirirTravaArquivo*(caminho: string,
+                           timeoutMs = 15_000): string =
+  ## Trava exclusiva entre processos p/ o arquivo `caminho`
+  ## (diretorio `<caminho>.lock` criado com mkdir exclusivo).
+  ## Espera ate timeoutMs outro processo terminar; trava obsoleta
+  ## (> 30 s) e roubada. Devolve o caminho da trava p/ liberar.
+  ## Timeout: IOError nomeando a trava (apagar a pasta .lock a mao
+  ## destrava, se nenhum corretor-cego estiver rodando).
+  let pai = parentDir(caminho)
+  if pai.len > 0:
+    try:
+      createDir(pai)
+    except CatchableError as e:
+      raise newException(IOError,
+        "nao consegui criar a pasta de '" & caminho & "': " & e.msg)
+  result = caminho & ".lock"
+  let inicio = getMonoTime()
+  var semTravaSeguidas = 0
+  while true:
+    if criarDirExclusivo(result): return
+    if not dirExists(result):
+      # mkdir falhou e a trava nao existe: nao e contencao, e a
+      # pasta que nao aceita escrita (somente-leitura, pai e
+      # arquivo). Esperar o timeout so atrasaria o erro claro.
+      # 3 tentativas seguidas p/ nao confundir com a trava que
+      # o outro processo acabou de liberar entre as checagens.
+      inc semTravaSeguidas
+      if semTravaSeguidas >= 3:
+        raise newException(IOError,
+          "nao consegui criar a trava '" & result &
+          "' (pasta somente-leitura ou sem permissao?)")
+      sleep(15)
+      continue
+    semTravaSeguidas = 0
+    # Trava de processo morto: rouba e tenta de novo.
+    try:
+      let idade = epochTime() -
+        getLastModificationTime(result).toUnix().float
+      if idade > TravaObsoletaSegundos.float:
+        removeDir(result)
+        continue
+    except CatchableError:
+      discard  # sumiu entre a tentativa e a leitura: tenta de novo
+    if (getMonoTime() - inicio).inMilliseconds >= timeoutMs:
+      raise newException(IOError,
+        "outro processo esta gravando '" & caminho &
+        "' e nao terminou em " & $(timeoutMs div 1000) &
+        " s; tente de novo (se nenhum corretor-cego estiver " &
+        "rodando, apague a pasta de trava '" & result & "')")
+    sleep(15)
+
+proc liberarTravaArquivo*(trava: string) =
+  try:
+    if dirExists(trava): removeDir(trava)
+  except CatchableError:
+    discard
+
+# --- Pipe quebrado (SIGPIPE) ---
+# Ciclo 28: `corretor-cego refine grande.md | head -c 80` saia
+# exit 0 com a saida truncada (o `echo` do Nim engole o EPIPE) e,
+# com stderr no mesmo pipe, exit 1 com stack trace perdido no
+# pipe quebrado (stderr.writeLine levanta Broken pipe e o catch
+# tentava escrever o erro no mesmo pipe). Contrato: escrever no
+# stderr nunca levanta; no fim, se stdout/stderr marcaram erro de
+# escrita (pipe fechado pelo consumidor, /dev/full), o codigo de
+# saida vira 141 (128+SIGPIPE, convencao Unix), sem ruido. O
+# trabalho ja feito (arquivo --out, veredito gravado) nao e
+# desfeito: 141 diz "a saida nao chegou inteira", nao "nada foi
+# feito". ferror/fflush sao stdio nos dois sistemas.
+
+proc fflushC(f: File): cint {.importc: "fflush", header: "<stdio.h>".}
+proc ferrorC(f: File): cint {.importc: "ferror", header: "<stdio.h>".}
+
+proc escreverErro*(mensagem: string) =
+  ## Linha no stderr que nunca levanta: pipe de stderr fechado
+  ## nao vira stack trace nem mascara o erro original.
+  try:
+    stderr.writeLine(mensagem)
+  except IOError:
+    discard
+
+proc codigoSaidaPipe*(codigo: int): int =
+  ## Codigo final da CLI: 141 se stdout ou stderr falharam ao
+  ## escrever (consumidor fechou o pipe), senao o codigo normal.
+  ## fflush antes p/ saida pequena ainda no buffer tambem contar.
+  discard fflushC(stdout)
+  discard fflushC(stderr)
+  if ferrorC(stdout) != 0 or ferrorC(stderr) != 0: 141
+  else: codigo
+
+proc sairC(codigo: cint) {.importc: "exit", header: "<stdlib.h>".}
+
+proc sairCli*(codigo: int) {.noreturn.} =
+  ## Encerra a CLI com o codigo final (141 em pipe quebrado).
+  ## O `quit` do Nim limita o codigo a 127, entao o 141 precisa
+  ## do exit do C; nos dois sistemas exit(141) e valido.
+  sairC(cint(codigoSaidaPipe(codigo)))
+  quit(codigo)  # inalcancavel; satisfaz o noreturn

@@ -1,6 +1,6 @@
 ## Testes de caixa-preta da CLI corretor-cego (prompt/check/bundle/record/
 ## next/status), exercitando o binario compilado como um usuario faria.
-import std/[unittest, os, osproc, strutils, json, sha1, times]
+import std/[unittest, os, osproc, strutils, json, sha1, times, streams]
 
 proc acharRaiz(): string =
   for cand in [parentDir(parentDir(currentSourcePath())),
@@ -463,7 +463,10 @@ suite "corretor-cego CLI":
     check "sem assunto" in stopJson["aviso_pesquisa"].getStr()
 
     # Cache corrompido (estrutura errada + futuro): miss sem
-    # crash, tenta a rede, aviso normal e arquivo ruim removido.
+    # crash, tenta a rede, aviso normal. O arquivo ruim NAO e
+    # apagado no miss (ciclo 27: apagar destruia cache expirado
+    # sem rede e podia apagar o fresco de outra CLI/web; a
+    # proxima busca com fonte renomeia por cima).
     let chave = $secureHash("bicicleta aro 29|rapida|en-US|5")
     let caminhoCache = cacheDir / "fontes" / (chave & ".json")
     writeFile(caminhoCache,
@@ -474,7 +477,7 @@ suite "corretor-cego CLI":
     check "100/100" in corrompido.outp
     check "Aviso: pesquisa nao respondeu" in corrompido.outp
     check "unhandled exception" notin corrompido.outp
-    check not fileExists(caminhoCache)
+    check fileExists(caminhoCache)
 
     # --timeout-pesquisa invalido: erro claro exit 1, sem buscar.
     for valor in ["0", "999", "abc"]:
@@ -835,3 +838,235 @@ suite "corretor-cego CLI":
     check parseJson(ri2.outp)["audit_key"].getStr() ==
           ji["audit_key"].getStr()
     check "--evidencia-max" in run(["--help"]).outp
+
+  test "ciclo25: opcao desconhecida e argumento a mais sao erro":
+    # Antes: typo com valor era ignorado em silencio (--gatee pass
+    # pulava o Gate 0, --outt x.md saia 0 sem gravar nada) e o
+    # segundo arquivo do check era ignorado com exit 0.
+    let refinado = raiz / "casos" / "01-csv-resumo" /
+                   "pedido-refinado.md"
+    let typo = run(["check", refinado, "--minn", "10"])
+    check typo.code == 1
+    check "opcao desconhecida para 'check': --minn" in typo.outp
+    let outTypo = tmpDir / "nao-grava-c25.md"
+    if fileExists(outTypo): removeFile(outTypo)
+    let p = run(["prompt", "faca um bolo", "--outt", outTypo])
+    check p.code == 1
+    check "opcao desconhecida para 'prompt': --outt" in p.outp
+    check not fileExists(outTypo)
+    let gate = run(["bundle", "--pedido", refinado,
+                    "--evidencia", refinado, "--rodada", "1",
+                    "--gatee", "pass"])
+    check gate.code == 1
+    check "opcao desconhecida para 'bundle': --gatee" in gate.outp
+    let st = run(["status", "--rodadass", "x.md"])
+    check st.code == 1
+    check "opcao desconhecida para 'status': --rodadass" in st.outp
+    # Flag booleana com valor e flag desconhecida no fim tambem.
+    check run(["check", refinado, "--json=1"]).code == 1
+    let semValor = run(["check", refinado, "--jsonn"])
+    check semValor.code == 1
+    check "Faltou valor para --jsonn" in semValor.outp
+    # Argumento posicional a mais nao some em silencio.
+    let dois = run(["check", refinado, refinado])
+    check dois.code == 1
+    check "argumento a mais para 'check'" in dois.outp
+    check run(["refine", refinado, refinado]).code == 1
+    check run(["status", "lixo"]).code == 1
+    check run(["next", "lixo"]).code == 1
+    # Opcoes legitimas de cada comando seguem aceitas.
+    check run(["check", refinado, "--json", "--min", "100"]).code == 0
+    check run(["prompt", "faca um bolo"]).code == 0
+
+  test "ciclo25: prompt vazio, so espacos ou fora de UTF-8 e erro":
+    # Antes: molde com VISAO vazia e exit 0, diferente do
+    # melhorar/refine que ja davam erro claro.
+    for pedido in ["", "   ", "\xFF\xFE"]:
+      let r = run(["prompt", pedido])
+      check r.code == 1
+      check "Informe um pedido curto em UTF-8" in r.outp
+      check "[VISAO]" notin r.outp
+
+  test "ciclo25: numero invalido ou fora da faixa e erro claro":
+    # Antes: "invalid integer: abc" em ingles, --min 101/-5
+    # aceito calado e --max 0 gastava rede p/ "nenhum resultado".
+    let refinado = raiz / "casos" / "01-csv-resumo" /
+                   "pedido-refinado.md"
+    let minAbc = run(["check", refinado, "--min", "abc"])
+    check minAbc.code == 1
+    check "--min deve ser um inteiro entre 0 e 100" in minAbc.outp
+    check "invalid integer" notin minAbc.outp
+    check run(["check", refinado, "--min", "101"]).code == 1
+    check run(["check", refinado, "--min", "-5"]).code == 1
+    check run(["check", refinado, "--min", "0"]).code == 0
+    let rodada = run(["bundle", "--pedido", refinado,
+                      "--evidencia", refinado, "--rodada", "abc"])
+    check rodada.code == 1
+    check "--rodada deve ser um inteiro >= 1" in rodada.outp
+    let limite = run(["bundle", "--pedido", refinado,
+                      "--evidencia", refinado, "--rodada", "1",
+                      "--max-evidencia", "abc"])
+    check limite.code == 1
+    check "--max-evidencia deve ser um inteiro >= 128" in limite.outp
+    # --max invalido erra antes de qualquer rede (sem rede aqui).
+    let maxZero = run(["pesquisa", "bicicleta", "--max", "0"])
+    check maxZero.code == 1
+    check "--max deve ficar >= 1" in maxZero.outp
+    check run(["pesquisa", "bicicleta", "--max", "abc"]).code == 1
+    check run(["melhorar", "faca um Uno 94", "--max", "0"]).code == 1
+    check run(["melhorar", "faca um", "--max", "0"]).code == 1
+
+  test "ciclo25 rodada2: opcao de pesquisa invalida sem --pesquisa":
+    # Critico cego rodada 1 (grave): --nivel/--timeout-pesquisa
+    # invalidos eram ignorados em prompt/check sem --pesquisa.
+    let refinado = raiz / "casos" / "01-csv-resumo" /
+                   "pedido-refinado.md"
+    check run(["prompt", "faca um bolo", "--nivel",
+               "invalido"]).code == 1
+    check run(["check", refinado, "--nivel", "invalido"]).code == 1
+    check run(["check", refinado, "--timeout-pesquisa",
+               "0"]).code == 1
+    check run(["check", refinado, "--timeout-pesquisa",
+               "abc"]).code == 1
+    check run(["check", refinado, "--max", "abc"]).code == 1
+    check run(["bundle", "--pedido", refinado, "--evidencia",
+               refinado, "--rodada", "1", "--nivel",
+               "invalido"]).code == 1
+    # Valores validos sem --pesquisa seguem aceitos.
+    check run(["check", refinado, "--nivel", "profunda",
+               "--timeout-pesquisa", "10", "--max", "3"]).code == 0
+    check run(["prompt", "faca um bolo", "--nivel",
+               "rapida"]).code == 0
+
+  test "ciclo25: record aceita --evidencia-max igual ao bundle":
+    # A chave do record precisa do mesmo limite do bundle; a
+    # opcao ja funcionava (fora do --help) e nao pode quebrar.
+    let ped = tmpDir / "ped-c25-record.md"
+    let ev = tmpDir / "ev-c25-record.md"
+    writeFile(ped, "Pedido de teste do ciclo 25.")
+    writeFile(ev, repeat("evidencia repetitiva 0123456789\n", 300))
+    let cacheDb = tmpDir / "cache-c25-record.jsonl"
+    let rodadas = tmpDir / "rodadas-c25-record.md"
+    for f in [cacheDb, rodadas]:
+      if fileExists(f): removeFile(f)
+    let b = run(["bundle", "--pedido", ped, "--evidencia", ev,
+                 "--rodada", "1", "--evidencia-max", "8192",
+                 "--cache-db", cacheDb, "--json-stats"])
+    check b.code == 0
+    let chave = parseJson(b.outp)["audit_key"].getStr()
+    let r = run(["record", "--pedido", ped, "--evidencia", ev,
+                 "--rodada", "1", "--evidencia-max", "8192",
+                 "--veredito", "graves=0 APROVADA",
+                 "--cache-db", cacheDb, "--rodadas", rodadas])
+    check r.code == 0
+    check chave in readFile(rodadas)
+    check "--evidencia-max" in run(["--help"]).outp
+
+  test "ciclo 27: --out invalido e erro claro, record concorrente nao duplica":
+    let dir = tmpDir / "ciclo27"
+    createDir(dir)
+    # --out que e diretorio / pai que e arquivo: exit 1 nomeando
+    # --out (antes: "cannot open" cru), sem .tmp orfao.
+    createDir(dir / "dir.md")
+    let rDir = run(["prompt", "faca um bolo", "--out", dir / "dir.md"])
+    check rDir.code == 1
+    check "--out" in rDir.outp
+    writeFile(dir / "arquivo", "x")
+    let rPai = run(["prompt", "faca um bolo", "--out",
+                    dir / "arquivo" / "sub.md"])
+    check rPai.code == 1
+    check "--out" in rPai.outp
+    var orfaos = 0
+    for _, path in walkDir(dir):
+      if ".tmp-" in path: inc orfaos
+    check orfaos == 0
+    # --rodadas impossivel: falha ANTES de gravar o veredito.
+    let pedido = dir / "pedido.md"
+    let evid = dir / "evidencia.md"
+    writeFile(pedido, readFile(raiz / "casos" / "01-csv-resumo" /
+                               "pedido-refinado.md"))
+    writeFile(evid, "testes passaram")
+    let cacheDb = dir / "vereditos.jsonl"
+    let rRod = run(["record", "--pedido", pedido, "--evidencia", evid,
+                    "--rodada", "1", "--veredito", "APROVADO graves=0",
+                    "--cache-db", cacheDb,
+                    "--rodadas", dir / "arquivo" / "rodadas.md"])
+    check rRod.code == 1
+    check "--rodadas" in rRod.outp
+    check not fileExists(cacheDb)
+    # 8 record ao mesmo tempo na mesma chave: 1 linha de veredito,
+    # 8 linhas de rodada, nenhuma trava sobrando.
+    let rodadas = dir / "rodadas.md"
+    var processos: seq[Process] = @[]
+    for i in 1 .. 8:
+      processos.add(startProcess(cli, args = [
+        "record", "--pedido", pedido, "--evidencia", evid,
+        "--rodada", "1", "--veredito", "APROVADO graves=0",
+        "--cache-db", cacheDb, "--rodadas", rodadas],
+        options = {poUsePath, poStdErrToStdOut}))
+    for p in processos:
+      check p.waitForExit() == 0
+      p.close()
+    check readFile(cacheDb).strip().splitLines().len == 1
+    var linhasRodada = 0
+    for linha in readFile(rodadas).splitLines():
+      if "| Rodada 1 |" in linha: inc linhasRodada
+    check linhasRodada == 8
+    check not dirExists(cacheDb & ".lock")
+    check not dirExists(rodadas & ".lock")
+    removeDir(dir)
+
+  test "ciclo 27: cache expirado sem rede nao e apagado":
+    # Antes o miss apagava o arquivo expirado/corrompido antes de
+    # buscar: sem rede, o cache sumia (e podia apagar o cache
+    # fresco gravado por outra CLI/web na janela da corrida).
+    let cacheDir = tmpDir / "cache-expirado-ciclo27"
+    createDir(cacheDir / "fontes")
+    let chave = $secureHash("bicicleta aro 29|rapida|en-US|5")
+    let caminho = cacheDir / "fontes" / (chave & ".json")
+    let conteudo = $(%*{"gravado_em": epochTime() - 7 * 3600,
+      "fontes": [{"titulo": "Bicicleta aro 29",
+                  "url": "https://exemplo.invalid/b",
+                  "trecho": "aro 29"}]})
+    writeFile(caminho, conteudo)
+    putEnv("CORRETOR_CEGO_CACHE_DIR", cacheDir)
+    let pathOriginal = getEnv("PATH")
+    putEnv("PATH", "/nonexistent")
+    defer:
+      putEnv("PATH", pathOriginal)
+      delEnv("CORRETOR_CEGO_CACHE_DIR")
+    let r = run(["melhorar", "faca uma bicicleta aro 29",
+                 "--timeout-pesquisa", "2"])
+    check r.code == 0
+    check fileExists(caminho)
+    check readFile(caminho) == conteudo
+    removeDir(cacheDir)
+
+  test "ciclo 28: pipe quebrado sai 141 sem stack trace":
+    # Saida maior que o buffer do pipe (refine de 400 KB) com o
+    # consumidor fechando apos 80 bytes, stderr no mesmo pipe:
+    # antes exit 0 truncado (echo engole o EPIPE) ou exit 1 com
+    # stack trace perdido no pipe (stderr.writeLine levantava).
+    # Agora: 141 (128+SIGPIPE), sem ruido. No Windows nao ha
+    # SIGPIPE, mas escrever em pipe fechado tambem marca erro
+    # no stdio e o codigo final e o mesmo 141.
+    let dir = tmpDir / "pipe-ciclo28"
+    createDir(dir)
+    let grande = dir / "grande.txt"
+    var texto = ""
+    for i in 1 .. 9000:
+      texto.add("palavra teste relatorio vendas numero 123\n")
+    writeFile(grande, texto)
+    let p = startProcess(cli, args = ["refine", grande],
+                         options = {poUsePath, poStdErrToStdOut})
+    var buf = newString(80)
+    let lidos = p.outputStream.readData(addr buf[0], 80)
+    check lidos == 80
+    p.outputStream.close()
+    check p.waitForExit() == 141
+    p.close()
+    # Saida inteira para consumidor que le tudo: exit normal.
+    let r = run(["refine", grande])
+    check r.code == 0
+    check r.outp.len > 300_000
+    removeDir(dir)

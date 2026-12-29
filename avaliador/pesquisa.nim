@@ -11,7 +11,7 @@
 ## conferir a URL antes de afirmar.
 
 import std/[os, osproc, strutils, sequtils, json, uri, unicode, times,
-            algorithm]
+            monotimes, algorithm]
 import avaliar_prompt  # lista unica de termos vagos (consultaDoPedido)
 import ambiente        # base do cache por sistema (LOCALAPPDATA no Windows)
 
@@ -238,7 +238,15 @@ proc parseRss*(xml: string, maximo = 10): seq[Fonte] =
                        trecho: extrairTag(bloco, "description")))
     pos = fim + 7
 
-proc restanteSegundos*(prazo: float, agora = epochTime()): float =
+proc agoraMonotonico*(): float =
+  ## Relogio monotonico em segundos p/ prazos de espera: pulo do
+  ## relogio de parede (NTP, ajuste manual, fuso) nao estica nem
+  ## encurta o teto da pesquisa. O timestamp gravado no cache
+  ## continua epochTime (precisa sobreviver ao processo e ser
+  ## comparavel entre maquinas, com a tolerancia de 5 min).
+  getMonoTime().ticks.float / 1_000_000_000.0
+
+proc restanteSegundos*(prazo: float, agora = agoraMonotonico()): float =
   ## Orcamento que sobra ate o prazo (0 = esgotado). Puro, testavel.
   max(0.0, prazo - agora)
 
@@ -246,7 +254,7 @@ proc fmtSegundos(x: float): string =
   formatFloat(x, ffDecimal, 3)
 
 proc baixar*(url: string,
-             prazo = epochTime() + TetoPesquisaSegundos.float): string =
+             prazo = agoraMonotonico() + TetoPesquisaSegundos.float): string =
   ## curl/wget do sistema (padrao bpe.nim), dentro do prazo TOTAL
   ## da pesquisa: cada tentativa recebe so o que sobra do teto, e
   ## timeout do curl nao dobra via wget (wget so entra se o curl
@@ -256,7 +264,8 @@ proc baixar*(url: string,
     raise newException(IOError,
       "Tempo limite da pesquisa esgotado (teto total de espera); " &
       "nao busquei: " & url)
-  let tmp = getTempDir() / ("corretor-cego-pesquisa-" & $getCurrentProcessId() & ".xml")
+  let tmp = getTempDir() / ("corretor-cego-pesquisa-" &
+                            sufixoTmpUnico() & ".xml")
   defer:
     if fileExists(tmp): removeFile(tmp)
   # Silencia o "curl: not found" do shell: quem avisa e a CLI.
@@ -295,7 +304,7 @@ proc baixar*(url: string,
     "Nao foi possivel buscar na internet (precisa de curl ou wget e rede): " & url)
 
 proc pesquisar*(consulta: string, maximo = 5, mercado = "en-US",
-                prazo = epochTime() + TetoPesquisaSegundos.float):
+                prazo = agoraMonotonico() + TetoPesquisaSegundos.float):
     seq[Fonte] =
   ## Busca real no Bing RSS. Levanta IOError sem rede; seq vazia se
   ## a busca nao retornar itens. Consulta sem assunto: ValueError
@@ -864,7 +873,7 @@ proc textoPagina(html: string): string =
   limparTexto(limpo)
 
 proc aprofundar*(fontes: var seq[Fonte], consulta: string, maxPaginas = 3,
-                 prazo = epochTime() + TetoPesquisaSegundos.float) =
+                 prazo = agoraMonotonico() + TetoPesquisaSegundos.float) =
   ## Le as primeiras paginas e anexa ao trecho as frases mais relevantes
   ## (palavras da consulta ou padrao de versao). Falha de pagina e ignorada:
   ## o snippet continua valendo como evidencia.
@@ -971,7 +980,7 @@ proc wikiUma(lang: string, termos: seq[string], prazo: float): seq[Fonte] =
     result = @[]
 
 proc fonteWikipedia*(consulta: string,
-                      prazo = epochTime() + TetoPesquisaSegundos.float): seq[Fonte] =
+                      prazo = agoraMonotonico() + TetoPesquisaSegundos.float): seq[Fonte] =
   ## Wikipedia pt + en (busca + extrato + versao estavel Wikidata).
   ## Pt primeiro, com o numero: tirar 2 digitos (regra antiga do
   ## ano "Uno 94") quebrava "bicicleta aro 29" (29 e tamanho, nao
@@ -1008,22 +1017,25 @@ proc caminhoCacheFontes*(consulta, nivel, mercado: string, maximo: int,
   let chave = $secureHash(consulta & "|" & nivel & "|" & mercado & "|" & $maximo)
   (if dir.len > 0: dir else: dirCacheFontes()) / (chave & ".json")
 
+const MaxBytesCacheFontes* = 4_000_000
+  ## Teto do arquivo de cache lido: fonte legitima e KBs (maximo
+  ## de fontes x trecho curto); arquivo maior e corrompido/hostil
+  ## e vira miss sem ler/parsear dezenas de MB a cada execucao.
+
 proc gravarCacheFontes*(caminho: string, fontes: seq[Fonte],
                         agora = epochTime()) =
-  ## Grava em arquivo temporario e renomeia: crash no meio nao
-  ## deixa JSON truncado no caminho do cache.
-  if parentDir(caminho).len > 0: createDir(parentDir(caminho))
+  ## Grava em temporario unico e renomeia (ambiente.nim): crash
+  ## no meio nao deixa JSON truncado, duas CLI/web gravando o
+  ## mesmo cache nao colidem no temporario, leitor concorrente
+  ## ve o velho inteiro ou o novo inteiro, e falha (cache
+  ## somente-leitura, destino e diretorio) nao deixa .tmp orfao
+  ## nem destroi o cache anterior. Quem chama ja trata a falha
+  ## como "segue sem cache".
   var arr = newJArray()
   for f in fontes:
     arr.add(%*{"titulo": f.titulo, "url": f.url, "trecho": f.trecho})
-  let tmp = caminho & ".tmp-" & $getCurrentProcessId()
-  writeFile(tmp, $(%*{"gravado_em": agora, "fontes": arr}))
-  try:
-    moveFile(tmp, caminho)
-  except OSError:
-    # Windows nao renomeia por cima de arquivo existente.
-    if fileExists(caminho): removeFile(caminho)
-    moveFile(tmp, caminho)
+  gravarArquivoAtomico(caminho,
+    $(%*{"gravado_em": agora, "fontes": arr}), "o cache de fontes")
 
 proc lerCacheFontes*(caminho: string, agora = epochTime(),
                      ttl = TtlFontesSegundos.float): seq[Fonte] =
@@ -1035,10 +1047,13 @@ proc lerCacheFontes*(caminho: string, agora = epochTime(),
   ## CatchableError) nem bloquear a rede com fonte vazia.
   try:
     if not fileExists(caminho): return @[]
+    if getFileSize(caminho) > MaxBytesCacheFontes: return @[]
     let j = parseJson(readFile(caminho))
     if j.kind != JObject: return @[]
     let gravado = j{"gravado_em"}
     if gravado == nil or gravado.kind notin {JFloat, JInt}: return @[]
+    # Fronteira do TTL: idade == ttl ainda e hit; ttl + epsilon
+    # e miss (idem -300 s de folga de relogio). Testado no limite.
     let idade = agora - gravado.getFloat()
     if idade > ttl or idade < -ToleranciaRelogioSegundos: return @[]
     let fontes = j{"fontes"}
@@ -1073,6 +1088,7 @@ proc cacheComplementarVazio*(caminho: string, agora = epochTime(),
   ## principal continua tratando vazio como miss.
   try:
     if not fileExists(caminho): return false
+    if getFileSize(caminho) > MaxBytesCacheFontes: return false
     let j = parseJson(readFile(caminho))
     if j.kind != JObject: return false
     let gravado = j{"gravado_em"}
@@ -1179,7 +1195,7 @@ proc buscaComplementar(consulta: string, fontes: seq[Fonte],
   let termos = termosRelevancia(consulta)
   var extras: seq[Fonte] = @[]
   var falhaRede = false
-  let prazoBing = epochTime() + restanteSegundos(prazo) * 0.5
+  let prazoBing = agoraMonotonico() + restanteSegundos(prazo) * 0.5
   try:
     var bing = filtrarFontesIrrelevantes(
       pesquisar(consultaEsp, maximo, mercadoC, prazoBing), consulta)
@@ -1187,7 +1203,7 @@ proc buscaComplementar(consulta: string, fontes: seq[Fonte],
                          it.relevanteParaEscopo(termos, consulta))
     if profundo and bing.len > 0 and restanteSegundos(prazo) > 0.05:
       # Ler a pagina da ficha sem comer a metade da Wikipedia.
-      let prazoPaginas = epochTime() + restanteSegundos(prazo) * 0.5
+      let prazoPaginas = agoraMonotonico() + restanteSegundos(prazo) * 0.5
       aprofundar(bing, consultaEsp, prazo = prazoPaginas)
     extras.add(bing)
   except CatchableError:
@@ -1299,7 +1315,7 @@ proc obterFontes*(consulta: string, maximo = 5, mercado = "en-US",
       "--timeout-pesquisa deve ficar entre 1 e " &
       $MaxTimeoutPesquisaSegundos & " segundos (padrao " &
       $TetoPesquisaSegundos & ")")
-  let prazo = epochTime() + timeoutSeg
+  let prazo = agoraMonotonico() + timeoutSeg
   let nivel = if profundo: "profunda" else: "rapida"
   let caminho = caminhoCacheFontes(consulta, nivel, mercado, maximo)
   let salvas = fontesDoCacheSePermitido(caminho, usarCache)
@@ -1310,12 +1326,12 @@ proc obterFontes*(consulta: string, maximo = 5, mercado = "en-US",
       try: gravarCacheFontes(caminho, completas)
       except CatchableError: discard
     return completas
-  if usarCache and fileExists(caminho):
-    # Miss com arquivo presente = corrompido/expirado/vazio: tira
-    # do caminho p/ nao bloquear a proxima tentativa; a busca
-    # abaixo regrava se trouxer fonte.
-    try: removeFile(caminho)
-    except CatchableError: discard
+  # Miss com arquivo presente (corrompido/expirado/vazio): NAO
+  # apaga. Ler ja trata como miss e a gravacao renomeia por cima
+  # quando a busca traz fonte; apagar aqui destruia o cache
+  # expirado quando a rede falhava e, pior, podia apagar o cache
+  # FRESCO que outra CLI/web acabou de gravar entre a nossa
+  # leitura (miss) e o apagar (ciclo 27, provado sem rede).
   let base = buscarFontesBase(consulta, maximo, mercado, profundo,
                               prazo)
   let (completas, _) = comBuscaComplementar(

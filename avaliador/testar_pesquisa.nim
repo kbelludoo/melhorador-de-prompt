@@ -404,13 +404,13 @@ suite "pesquisa (parser e formatacao, sem rede)":
     let url = "http://127.0.0.1:" & $porta.int & "/travado"
     let ini = getMonoTime()
     expect IOError:
-      discard baixar(url, epochTime() + 1.0)
+      discard baixar(url, agoraMonotonico() + 1.0)
     let decorridoMs = (getMonoTime() - ini).inMilliseconds
     check decorridoMs < 1900
     # Prazo ja esgotado: erro imediato, sem comecar tentativa.
     let ini2 = getMonoTime()
     expect IOError:
-      discard baixar(url, epochTime() - 1.0)
+      discard baixar(url, agoraMonotonico() - 1.0)
     check (getMonoTime() - ini2).inMilliseconds < 500
     servidor.close()
 
@@ -636,3 +636,129 @@ suite "ambiente Windows (cache, UTF-16, rename)":
       if ".tmp-" in path: tmpRestante = true
     check not tmpRestante
     removeDir(dir)
+
+suite "concorrencia e relogio (ciclo 27, sem rede)":
+  test "TTL exato de 6h e hit; 6h+epsilon e miss (idem folga -300s)":
+    let dir = getTempDir() / "cc-cache-ttl-limite-teste"
+    createDir(dir)
+    let caminho = dir / "fontes.json"
+    let agora = 1_000_000.0
+    gravarCacheFontes(caminho, @[Fonte(titulo: "T",
+      url: "https://exemplo.invalid/", trecho: "x")], agora = agora)
+    check lerCacheFontes(caminho,
+      agora = agora + TtlFontesSegundos.float).len == 1
+    check lerCacheFontes(caminho,
+      agora = agora + TtlFontesSegundos.float + 0.001).len == 0
+    check lerCacheFontes(caminho, agora = agora - 300.0).len == 1
+    check lerCacheFontes(caminho, agora = agora - 300.001).len == 0
+    gravarCacheFontes(caminho, @[], agora = agora)
+    check cacheComplementarVazio(caminho,
+      agora = agora + TtlFontesSegundos.float)
+    check not cacheComplementarVazio(caminho,
+      agora = agora + TtlFontesSegundos.float + 0.001)
+    removeDir(dir)
+
+  test "cache gigante vira miss sem parsear; destino diretorio sem tmp orfao":
+    let dir = getTempDir() / "cc-cache-gigante-teste"
+    createDir(dir)
+    let caminho = dir / "fontes.json"
+    # JSON valido mas acima do teto: miss (antes lia/parseava tudo).
+    var arr = newJArray()
+    for i in 0 ..< 500:
+      arr.add(%*{"titulo": "T" & $i, "url": "https://exemplo.invalid/",
+                 "trecho": repeat("x", 10_000)})
+    writeFile(caminho, $(%*{"gravado_em": epochTime(), "fontes": arr}))
+    check getFileSize(caminho) > MaxBytesCacheFontes
+    check lerCacheFontes(caminho).len == 0
+    check not cacheComplementarVazio(caminho)
+    # Destino e diretorio: gravar falha nomeando o cache e nao
+    # deixa .tmp orfao (antes deixava um por execucao).
+    let destinoDir = dir / "cache.json"
+    createDir(destinoDir)
+    expect IOError:
+      gravarCacheFontes(destinoDir, @[Fonte(titulo: "T",
+        url: "https://exemplo.invalid/", trecho: "x")])
+    var orfaos = 0
+    for _, path in walkDir(dir):
+      if ".tmp-" in path: inc orfaos
+    check orfaos == 0
+    check dirExists(destinoDir)
+    removeDir(dir)
+
+  test "gravarArquivoAtomico preserva anterior na falha e nomeia o rotulo":
+    let dir = getTempDir() / "cc-atomico-teste"
+    createDir(dir)
+    let caminho = dir / "saida.md"
+    gravarArquivoAtomico(caminho, "original", "--out")
+    check readFile(caminho) == "original"
+    gravarArquivoAtomico(caminho, "novo", "--out")
+    check readFile(caminho) == "novo"
+    # Pai e arquivo: erro nomeia --out e o caminho, sem tmp orfao.
+    var mensagem = ""
+    try:
+      gravarArquivoAtomico(caminho / "sub.md", "x", "--out")
+    except IOError as e:
+      mensagem = e.msg
+    check "--out" in mensagem
+    check "sub.md" in mensagem
+    check readFile(caminho) == "novo"
+    var orfaos = 0
+    for _, path in walkDir(dir):
+      if ".tmp-" in path: inc orfaos
+    check orfaos == 0
+    removeDir(dir)
+
+  test "trava exclusiva: segunda espera, timeout nomeia, obsoleta e roubada":
+    let dir = getTempDir() / "cc-trava-teste"
+    createDir(dir)
+    let caminho = dir / "vereditos.jsonl"
+    let trava = adquirirTravaArquivo(caminho)
+    check dirExists(trava)
+    var mensagem = ""
+    try:
+      discard adquirirTravaArquivo(caminho, timeoutMs = 200)
+    except IOError as e:
+      mensagem = e.msg
+    check "outro processo" in mensagem
+    check ".lock" in mensagem
+    liberarTravaArquivo(trava)
+    check not dirExists(trava)
+    # Trava de processo morto (> 30 s): roubada, nao trava p/ sempre.
+    createDir(caminho & ".lock")
+    setLastModificationTime(caminho & ".lock",
+                            fromUnix(int(epochTime()) - 3600))
+    let trava2 = adquirirTravaArquivo(caminho, timeoutMs = 2000)
+    liberarTravaArquivo(trava2)
+    # utf8ParaUtf16 (CreateDirectoryW no Windows): acento, emoji,
+    # byte invalido vira U+FFFD; ida e volta com utf16ParaUtf8.
+    check utf16ParaUtf8(utf8ParaUtf16("faça coração 😀")) ==
+      "faça coração 😀"
+    check utf8ParaUtf16("\xff") == @[0xFFFD'u16]
+    removeDir(dir)
+
+  test "registrarVeredito nao duplica e buscar pula linha truncada":
+    let dir = getTempDir() / "cc-veredito-teste"
+    createDir(dir)
+    let db = dir / "vereditos.jsonl"
+    check registrarVereditoChave(db, "chave1", "sha", "APROVADO")
+    check not registrarVereditoChave(db, "chave1", "sha", "APROVADO")
+    check readFile(db).strip().splitLines().len == 1
+    check buscarVeredito(db, "chave1") == "APROVADO"
+    check not dirExists(db & ".lock")
+    # Linha truncada no meio (append concorrente) e tipos errados
+    # nao crasham nem escondem o veredito seguinte.
+    writeFile(db, "{\"key\":\"chave1\",\"veredito\":\"cortad\n" &
+      "123\n[1,2]\n{\"key\":\"chave2\",\"veredito\":\"OK2\"}\n")
+    check buscarVeredito(db, "chave2") == "OK2"
+    check buscarVeredito(db, "chave1") == ""
+    check buscarVeredito(dir, "chave1") == ""
+    removeDir(dir)
+
+  test "prazo da pesquisa usa relogio monotonico":
+    # restanteSegundos puro continua igual; o padrao e o prazo
+    # nascem do monotonico, nao do relogio de parede.
+    check restanteSegundos(100.0, agora = 97.5) == 2.5
+    let prazo = agoraMonotonico() + 10.0
+    let sobra = restanteSegundos(prazo)
+    check sobra > 9.0 and sobra <= 10.0
+    check restanteSegundos(agoraMonotonico() - 1.0) == 0.0

@@ -8,7 +8,7 @@
 ## So o200k_base e suportado (o unico usado pelo projeto).
 
 import std/[os, osproc, strutils, json, unicode, math, streams]
-import bpe
+import bpe, ambiente  # pipe quebrado: stderr seguro + exit 141
 
 const Headings* = [
   ("PRIORIDADES (nesta ordem, quando entrarem em conflito)",
@@ -304,8 +304,14 @@ proc candidatos(source: string): seq[tuple[regra, texto: string]] =
       "PRONTO QUANDO\nEvidência aprovada por requisito, sem defeito grave ou médio; pendências registradas."))
 
 proc evaluate*(texto: string): JsonNode =
-  let p = startProcess(cliPath(), args = ["-", "--refinar", "--json"],
-                       options = {poUsePath})
+  var p: Process
+  try:
+    p = startProcess(cliPath(), args = ["-", "--refinar", "--json"],
+                     options = {poUsePath})
+  except OSError:
+    raise newException(IOError,
+      "avaliar_prompt nao encontrado ao lado do executavel (" &
+      cliPath() & "); compile/instale os dois juntos.")
   p.inputStream.write(texto)
   p.inputStream.close()
   let saida = p.outputStream.readAll()
@@ -340,6 +346,11 @@ proc medir(source, target, encoding: string): JsonNode =
     result["percentual"] = newJNull()
 
 proc optimize*(source: string, encoding = "o200k_base"): JsonNode =
+  # Validar antes de chamar o subprocesso: pedido vazio/fora de
+  # UTF-8 e erro do pedido (ValueError -> 400 na web), nao falha
+  # do servidor, mesmo se o avaliar_prompt nao estiver ao lado.
+  if source.strip().len == 0 or validateUtf8(source) != -1:
+    raise newException(ValueError, "Informe um pedido em UTF-8.")
   let base = evaluate(source)
   let before = base["antes"]
   var chosen = source
@@ -434,9 +445,22 @@ when isMainModule:
   var otimizar = false
   var i = 1
   proc erroArg(msg: string) =
-    stderr.writeLine("usage: tokens [-h] [--encoding ENCODING] [--otimizar] pedido [alternativa]")
-    stderr.writeLine("tokens: error: " & msg)
-    quit(2)
+    # Erro de argumento/entrada (estilo argparse): usage + exit 2.
+    escreverErro("usage: tokens [-h] [--encoding ENCODING] [--otimizar] pedido [alternativa]")
+    escreverErro("tokens: error: " & msg)
+    sairCli(2)
+  proc erroFatal(msg: string) =
+    # Falha do ambiente (vocabulario corrompido/sem download,
+    # avaliar_prompt ausente): nao e erro de argumento, exit 1
+    # sem usage e sem stack trace (ciclo 28).
+    escreverErro("tokens: error: " & msg)
+    sairCli(1)
+  proc lerPedido(caminho: string): string =
+    try:
+      lerUtf8Sig(caminho)
+    except IOError as e:
+      erroArg("nao consegui ler '" & caminho & "': " & e.msg)
+      ""
   while i <= paramCount():
     let arg = paramStr(i)
     if arg in ["-h", "--help"]:
@@ -452,7 +476,7 @@ when isMainModule:
       echo "  -h, --help           show this help message and exit"
       echo "  --encoding ENCODING"
       echo "  --otimizar           Retorna JSON com o pedido mais curto aprovado"
-      quit(0)
+      sairCli(0)
     elif arg == "--otimizar":
       otimizar = true
     elif arg == "--encoding":
@@ -477,30 +501,41 @@ when isMainModule:
     source = stdin.readAll()
     if source.startsWith("\xEF\xBB\xBF"): source = source[3 .. ^1]
   else:
-    source = lerUtf8Sig(pedido)
+    source = lerPedido(pedido)
   if otimizar:
     if alternativa.len > 0:
       erroArg("--otimizar aceita apenas o pedido original")
     try:
       let data = optimize(source, encoding)
       echo dumpsPy(data)
-      quit(if data["conflitos"].len > 0: 2 else: 0)
-    except CatchableError as e:
+      sairCli(if data["conflitos"].len > 0: 2 else: 0)
+    except ValueError as e:
       erroArg(e.msg)
+    except IOError as e:
+      erroFatal(e.msg)
   var target: string
   if alternativa.len > 0:
-    target = lerUtf8Sig(alternativa)
+    target = lerPedido(alternativa)
   else:
-    let p = startProcess(cliPath(), args = [pedido, "--refinar", "--json"],
-                         options = {poUsePath})
+    var p: Process
+    try:
+      p = startProcess(cliPath(), args = [pedido, "--refinar", "--json"],
+                       options = {poUsePath})
+    except OSError:
+      erroFatal("avaliar_prompt nao encontrado ao lado do " &
+                "executavel (" & cliPath() &
+                "); compile/instale os dois juntos.")
     let saida = p.outputStream.readAll()
     let code = p.waitForExit()
     p.close()
     if code != 0:
-      stderr.writeLine("Não foi possível refinar. Confira a entrada e os conflitos com --refinar.")
-      quit(1)
+      escreverErro("Não foi possível refinar. Confira a entrada e os conflitos com --refinar.")
+      sairCli(1)
     target = parseJson(saida)["refinado"].getStr()
   try:
     echo dumpsPy(medir(source, target, encoding))
-  except CatchableError as e:
+    sairCli(0)
+  except ValueError as e:
     erroArg(e.msg)
+  except IOError as e:
+    erroFatal(e.msg)

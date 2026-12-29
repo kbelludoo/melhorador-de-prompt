@@ -13,7 +13,7 @@
 
 import std/[os, osproc, streams, json, strutils, algorithm, monotimes,
             times, math]
-import bpe, tokens
+import bpe, tokens, ambiente
 
 let dirTeste = getAppDir()
 let avaliadorExe = dirTeste / (when defined(windows): "avaliar_prompt.exe"
@@ -31,6 +31,16 @@ proc rodar(exe: string, args: openArray[string], entrada: string): JsonNode =
 
 proc evaluate(texto: string): JsonNode =
   rodar(avaliadorExe, ["-", "--refinar", "--json"], texto)
+
+# Ciclo 26: pedido vazio/fora de UTF-8 e ValueError do pedido,
+# validado antes de chamar o subprocesso (na web vira 400, nao 500).
+for invalido in ["", "   \n\t", "\xff\xfe"]:
+  var levantou = false
+  try:
+    discard optimize(invalido)
+  except ValueError:
+    levantou = true
+  doAssert levantou, "optimize devia rejeitar pedido invalido"
 
 # (fonte, esperado); esperado vazio = fonte inalterada
 let pairs = [
@@ -80,6 +90,201 @@ corpus.sort()
 doAssert corpus.len >= 10, "corpus com " & $corpus.len & " casos"
 
 let enc = carregarBpe()
+
+# Ciclo 28: vocabulario BPE sob corrupcao/concorrencia, sem rede
+# externa (curl/wget falsos em PATH). Truncado (mesmo a 90%),
+# linha invalida, rank duplicado/fora da faixa e campo a
+# mais/menos sao erro claro nomeando arquivo/linha -- nunca
+# contagem errada em silencio. Cache gerenciado ruim se cura
+# baixando de novo; download lixo nao envenena o cache; arquivo
+# explicito via CORRETOR_CEGO_O200K nunca e substituido.
+block vocabularioCorrompido:
+  let caminhoValido =
+    if getEnv("CORRETOR_CEGO_O200K").len > 0:
+      getEnv("CORRETOR_CEGO_O200K")
+    else:
+      dirCacheBase() / "o200k_base.tiktoken"
+  let linhas = readFile(caminhoValido).splitLines()
+  doAssert linhas.len >= 199_998, caminhoValido
+  let dir = getTempDir() / "corretor-cego-test-bpe-ciclo28"
+  if dirExists(dir): removeDir(dir)
+  createDir(dir)
+  let envOriginal = getEnv("CORRETOR_CEGO_O200K")
+  let cacheOriginal = getEnv("CORRETOR_CEGO_CACHE_DIR")
+  let pathOriginal = getEnv("PATH")
+  defer:
+    if envOriginal.len > 0: putEnv("CORRETOR_CEGO_O200K", envOriginal)
+    else: delEnv("CORRETOR_CEGO_O200K")
+    if cacheOriginal.len > 0:
+      putEnv("CORRETOR_CEGO_CACHE_DIR", cacheOriginal)
+    else: delEnv("CORRETOR_CEGO_CACHE_DIR")
+    putEnv("PATH", pathOriginal)
+    removeDir(dir)
+
+  proc esperaInvalido(nome, conteudo, trecho: string) =
+    let caminho = dir / nome
+    writeFile(caminho, conteudo)
+    putEnv("CORRETOR_CEGO_O200K", caminho)
+    var msg = ""
+    try:
+      discard carregarBpe()
+    except IOError as e:
+      msg = e.msg
+    doAssert trecho in msg, nome & ": " & msg
+    # Arquivo explicito ruim nunca e substituido/apagado.
+    doAssert readFile(caminho) == conteudo, nome
+
+  let inteiro = linhas[0 ..< 199_998].join("\n") & "\n"
+  esperaInvalido("trunc90.tiktoken",
+                 linhas[0 ..< 180_000].join("\n") & "\n", "180000 ranks")
+  esperaInvalido("trunc-menos1.tiktoken",
+                 linhas[0 ..< 199_997].join("\n") & "\n", "199997 ranks")
+  esperaInvalido("vazio.tiktoken", "", "0 ranks")
+  esperaInvalido("linha-invalida.tiktoken",
+                 inteiro & "!!!nao-base64!!! xyz\n", "linha 199999")
+  esperaInvalido("rank-negativo.tiktoken",
+                 inteiro & "aGVsbG8= -5\n", "rank nao numerico")
+  esperaInvalido("rank-duplicado.tiktoken",
+                 inteiro & "aGVsbG8= 5\n", "repete o rank 5")
+  esperaInvalido("tres-campos.tiktoken",
+                 inteiro & "aGVsbG8= 5 extra\n", "3 campo(s)")
+  esperaInvalido("um-campo.tiktoken", inteiro & "aGVsbG8=\n",
+                 "1 campo(s)")
+  var tokenDup = linhas[0 ..< 199_997]
+  tokenDup.add("IQ== 199997")
+  esperaInvalido("token-duplicado.tiktoken",
+                 tokenDup.join("\n") & "\n", "repete um token")
+  var b64Ruim = linhas[0 ..< 199_997]
+  b64Ruim.add("!!! 199997")
+  esperaInvalido("base64-ruim.tiktoken", b64Ruim.join("\n") & "\n",
+                 "base64 invalido")
+  # Diretorio e inexistente via variavel: erro nomeando a
+  # variavel, sem baixar nem criar nada.
+  createDir(dir / "dir.tiktoken")
+  putEnv("CORRETOR_CEGO_O200K", dir / "dir.tiktoken")
+  var msgDir = ""
+  try: discard carregarBpe()
+  except IOError as e: msgDir = e.msg
+  doAssert "CORRETOR_CEGO_O200K aponta para um diretorio" in msgDir,
+           msgDir
+  putEnv("CORRETOR_CEGO_O200K", dir / "nao" / "existe.tiktoken")
+  var msgNao = ""
+  try: discard carregarBpe()
+  except IOError as e: msgNao = e.msg
+  doAssert "arquivo inexistente" in msgNao, msgNao
+  doAssert not dirExists(dir / "nao")
+  delEnv("CORRETOR_CEGO_O200K")
+
+  # Curl/wget falsos: curl copia `fonte` para o destino do -o
+  # (com pausa opcional p/ alargar a janela da concorrencia),
+  # wget sempre falha. Sem rede externa nos dois sistemas.
+  proc fakeDownload(pasta, fonte: string, dormir: bool) =
+    createDir(pasta)
+    when defined(windows):
+      writeFile(pasta / "curl.bat",
+        "@echo off\r\n" &
+        (if dormir: "ping -n 2 127.0.0.1 >nul\r\n" else: "") &
+        ":loop\r\n" &
+        "if \"%~1\"==\"-o\" set OUT=%~2\r\n" &
+        "shift\r\n" &
+        "if not \"%~1\"==\"\" goto loop\r\n" &
+        "copy /y \"" & fonte & "\" \"%OUT%\" >nul\r\n")
+      writeFile(pasta / "wget.bat", "@echo off\r\nexit /b 1\r\n")
+    else:
+      writeFile(pasta / "curl",
+        "#!/bin/sh\n" &
+        (if dormir: "sleep 1\n" else: "") &
+        "out=\"\"\n" &
+        "while [ $# -gt 0 ]; do " &
+        "if [ \"$1\" = \"-o\" ]; then shift; out=\"$1\"; fi; " &
+        "shift; done\n" &
+        "cp \"" & fonte & "\" \"$out\"\n")
+      writeFile(pasta / "wget", "#!/bin/sh\nexit 1\n")
+      setFilePermissions(pasta / "curl",
+                         {fpUserExec, fpUserRead, fpUserWrite})
+      setFilePermissions(pasta / "wget",
+                         {fpUserExec, fpUserRead, fpUserWrite})
+
+  let valido = dir / "valido.tiktoken"
+  writeFile(valido, inteiro)
+  # Cache gerenciado truncado se cura com o download valido.
+  let cache1 = dir / "cache1"
+  createDir(cache1)
+  writeFile(cache1 / "o200k_base.tiktoken",
+            linhas[0 ..< 90_000].join("\n") & "\n")
+  fakeDownload(dir / "fake-bom", valido, dormir = false)
+  putEnv("PATH", (dir / "fake-bom") & $PathSep & pathOriginal)
+  putEnv("CORRETOR_CEGO_CACHE_DIR", cache1)
+  let curado = carregarBpe()
+  doAssert contarTokens(curado, "crie um relatorio") ==
+           contarTokens(enc, "crie um relatorio")
+  doAssert readFile(cache1 / "o200k_base.tiktoken") == inteiro
+  # Download truncado/lixo nao envenena cache vazio nem deixa tmp.
+  let cache2 = dir / "cache2"
+  createDir(cache2)
+  let truncado = dir / "download-truncado.tiktoken"
+  writeFile(truncado, linhas[0 ..< 180_000].join("\n") & "\n")
+  fakeDownload(dir / "fake-ruim", truncado, dormir = false)
+  putEnv("PATH", (dir / "fake-ruim") & $PathSep & pathOriginal)
+  putEnv("CORRETOR_CEGO_CACHE_DIR", cache2)
+  var msgLixo = ""
+  try: discard carregarBpe()
+  except IOError as e: msgLixo = e.msg
+  doAssert "nao era o vocabulario valido" in msgLixo, msgLixo
+  doAssert not fileExists(cache2 / "o200k_base.tiktoken")
+  for _, caminho in walkDir(cache2):
+    doAssert ".tmp-" notin caminho, caminho
+  # Cache ruim + download falhando: erro com os dois fatos e o
+  # arquivo ruim intacto.
+  let cache3 = dir / "cache3"
+  createDir(cache3)
+  let ruim3 = linhas[0 ..< 90_000].join("\n") & "\n"
+  writeFile(cache3 / "o200k_base.tiktoken", ruim3)
+  putEnv("CORRETOR_CEGO_CACHE_DIR", cache3)
+  var msgDois = ""
+  try: discard carregarBpe()
+  except IOError as e: msgDois = e.msg
+  doAssert "90000 ranks" in msgDois and
+           "tentei baixar de novo e falhou" in msgDois, msgDois
+  doAssert readFile(cache3 / "o200k_base.tiktoken") == ruim3
+  # Duas instancias baixando ao mesmo tempo no cache vazio:
+  # as duas terminam bem, cache inteiro, nenhum tmp orfao.
+  let tokensExe = dirTeste / (when defined(windows): "tokens.exe"
+                              else: "tokens")
+  doAssert fileExists(tokensExe), tokensExe
+  let pedido = dir / "pedido.txt"
+  let alternativa = dir / "alt.txt"
+  writeFile(pedido, "crie um relatorio simples de vendas\n")
+  writeFile(alternativa, "crie um relatorio\n")
+  let cache4 = dir / "cache4"
+  createDir(cache4)
+  fakeDownload(dir / "fake-lento", valido, dormir = true)
+  putEnv("PATH", (dir / "fake-lento") & $PathSep & pathOriginal)
+  putEnv("CORRETOR_CEGO_CACHE_DIR", cache4)
+  var processos: seq[Process] = @[]
+  for i in 1 .. 2:
+    processos.add(startProcess(tokensExe,
+                               args = [pedido, alternativa],
+                               options = {poUsePath,
+                                          poStdErrToStdOut}))
+  for p in processos:
+    let saida = p.outputStream.readAll()
+    doAssert p.waitForExit() == 0, saida
+    doAssert "\"antes\": 9" in saida, saida
+    p.close()
+  doAssert readFile(cache4 / "o200k_base.tiktoken") == inteiro
+  for _, caminho in walkDir(cache4):
+    doAssert ".tmp-" notin caminho, caminho
+  # Defeito 5: tokens com pedido inexistente ou diretorio e
+  # erro claro exit 2 nomeando o arquivo, sem stack trace.
+  for entrada in [dir / "nao-existe.txt", dir / "dir.tiktoken"]:
+    let (saida, codigo) = execCmdEx(
+      quoteShell(tokensExe) & " " & quoteShell(entrada) & " " &
+      quoteShell(alternativa))
+    doAssert codigo == 2, entrada & ": " & saida
+    doAssert "nao consegui ler" in saida, saida
+    doAssert "unhandled" notin saida, saida
+  echo "vocabulario BPE ciclo 28: corrupcao/autocura/concorrencia OK"
 var total, saved, changes = 0
 for (source, esperado) in pairs:
   let data = optimize(source)
