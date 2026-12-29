@@ -122,6 +122,19 @@ suite "pesquisa (parser e formatacao, sem rede)":
     # Sem Wikipedia, o Bing continua entrando (nada melhor disponivel).
     let soBing = prePreencherEscopo(molde, mistas[0 .. 1])
     check "UNO card game rules" in soBing
+    # Wikipedia cobrindo menos que outra fonte nao esconde a boa:
+    # "lista de compras" nao vira lista de paises por PPC.
+    let compras = prePreencherEscopo(molde, @[
+      Fonte(titulo: "Lista de paises por PPC (Wikipedia pt)",
+            url: "https://pt.wikipedia.org/wiki/Lista",
+            trecho: "listas de paises pelo Poder de Paridade de Compra"),
+      Fonte(titulo: "Aplicativo de lista de compras",
+            url: "https://exemplo.invalid/app",
+            trecho: "aplicativo para montar lista de compras do mercado")],
+      "aplicativo lista compras")
+    check "Aplicativo de lista de compras" in compras
+    check compras.find("Aplicativo de lista") <
+          compras.find("Lista de paises")
 
   test "uso real 3 assuntos: consulta limpa sem formato/verbo":
     # Ciclo 15, uso real --pesquisa --nivel profunda (2026-12-29).
@@ -217,6 +230,31 @@ suite "pesquisa (parser e formatacao, sem rede)":
             @[("Fiat Uno", "automovel compacto")]) == "Fiat Uno"
     check escolherTituloWiki("", @[("Qualquer", "")]) == "Qualquer"
     check escolherTituloWiki("bicicleta aro 29", @[]) == ""
+    # Subconsultas: completa primeiro, parciais de 2+ termos depois
+    # ("jogo cobrinha nim" 0 hits na pt; "jogo cobrinha" acha).
+    check subconsultasWiki(@["jogo", "cobrinha", "nim"]) ==
+      @[@["jogo", "cobrinha", "nim"], @["jogo", "cobrinha"],
+        @["cobrinha", "nim"]]
+    check subconsultasWiki(@["Uno", "94"]) == @[@["Uno", "94"]]
+    check subconsultasWiki(@["a", "b", "c", "d"]).len == 5
+    check subconsultasWiki(@[]).len == 0
+    # DuckDuckGo lite (fallback do Bing): URL real do uddg, titulo
+    # e snippet limpos, item sem http fora.
+    let ddg = parseDdgLite(
+      "<a rel=\"nofollow\" href=\"//duckduckgo.com/l/?uddg=" &
+      "https%3A%2F%2Fexemplo.com%2Ftreino&amp;rut=abc\" " &
+      "class='result-link'>Treino de <b>Academia</b></a></td>" &
+      "<td class='result-snippet'>Monte seu <b>treino</b> hoje.</td>" &
+      "<a href=\"//duckduckgo.com/l/?uddg=javascript%3Aalert(1)\" " &
+      "class='result-link'>Ruim</a>", 5)
+    check ddg.len == 1
+    check ddg[0].titulo == "Treino de Academia"
+    check ddg[0].url == "https://exemplo.com/treino"
+    check ddg[0].trecho == "Monte seu treino hoje."
+    check escolherTituloWiki("jogo cobrinha",
+            @[("Serpente (jogo eletrônico)",
+               "tambem conhecido como jogo da cobrinha")]) ==
+          "Serpente (jogo eletrônico)"
 
   test "referencias do prompt exigem cobertura (portal do servidor fora)":
     let servidor = filtrarFontesCobertura(@[
