@@ -1070,3 +1070,97 @@ suite "corretor-cego CLI":
     check r.code == 0
     check r.outp.len > 300_000
     removeDir(dir)
+
+  test "ciclo 29: pipe quebrado nos outros binarios sai 141":
+    # Ciclo 28 deu 141 a CLI principal (e a avaliar_prompt/tokens);
+    # montar_pacote_cego/resumir_ab/ab_modelos e os demais mains
+    # ainda saiam 0 truncado no stdout quebrado e 1 (stack trace
+    # perdido) no stderr quebrado. Agora todos 141, codigos
+    # normais 0/1/2/3 preservados sem pipe quebrado.
+    let montar = acharExe("montar_pacote_cego", "MONTAR_PACOTE_EXE", raiz)
+    let avaliar = acharExe("avaliar_prompt", "AVALIAR_PROMPT_EXE", raiz)
+    check montar.len > 0
+    check avaliar.len > 0
+    let dir = tmpDir / "pipe-ciclo29"
+    createDir(dir)
+    let grande = dir / "grande.txt"
+    var texto = ""
+    for i in 1 .. 9000:
+      texto.add("palavra teste relatorio vendas numero 123\n")
+    writeFile(grande, texto)
+    # montar_pacote: pacote > 300 KB, consumidor fecha apos 80 B.
+    let pm = startProcess(montar, args = ["--pedido", grande,
+      "--evidencia", grande, "--rodada", "1",
+      "--max-evidencia", "1000000"],
+      options = {poUsePath, poStdErrToStdOut})
+    var buf = newString(80)
+    check pm.outputStream.readData(addr buf[0], 80) == 80
+    pm.outputStream.close()
+    check pm.waitForExit() == 141
+    pm.close()
+    # avaliar_prompt --refinar: saida grande, mesmo corte.
+    let pa = startProcess(avaliar, args = [grande, "--refinar"],
+                          options = {poUsePath, poStdErrToStdOut})
+    check pa.outputStream.readData(addr buf[0], 80) == 80
+    pa.outputStream.close()
+    check pa.waitForExit() == 141
+    pa.close()
+    # Consumidor que le tudo: codigos normais preservados.
+    let (outM, codeM) = execCmdEx(quoteShell(montar) &
+      " --pedido " & quoteShell(grande) & " --evidencia " &
+      quoteShell(grande) & " --rodada 1 --max-evidencia 1000000")
+    check codeM == 0
+    check outM.len > 300_000
+    let (_, codeGate) = execCmdEx(quoteShell(montar) & " --gate fail")
+    check codeGate == 2
+    let (_, codeAval) = execCmdEx(quoteShell(avaliar) & " " &
+                                  quoteShell(grande) & " --refinar")
+    check codeAval == 0
+    when not defined(windows):
+      # Stderr sozinho fechado (2>&-): antes exit 1 com stack
+      # trace perdido (montar) / codigo normal com a mensagem
+      # engolida; agora 141. resumir_ab idem (uso sem args).
+      let resumir = acharExe("resumir_ab", "RESUMIR_AB_EXE", raiz)
+      check resumir.len > 0
+      let (_, codeGateFechado) = execCmdEx(quoteShell(montar) &
+                                           " --gate fail 2>&-")
+      check codeGateFechado == 141
+      let (_, codeResumir) = execCmdEx(quoteShell(resumir))
+      check codeResumir == 2
+      let (_, codeResumirFechado) = execCmdEx(quoteShell(resumir) &
+                                              " 2>&-")
+      check codeResumirFechado == 141
+      # Rodada 2 (critico): os 4 binarios restantes tambem 141.
+      # harness escreve no stdout (fecha 1>&-); os outros tres
+      # erram no stderr sem os arquivos que esperam (fecha 2>&-).
+      let harness = acharExe("harness_cientifico", "HARNESS_EXE", raiz)
+      check harness.len > 0
+      let (_, codeHarness) = execCmdEx(quoteShell(harness))
+      check codeHarness == 0
+      let (_, codeHarnessFechado) = execCmdEx(quoteShell(harness) &
+                                              " 1>&- 2>/dev/null")
+      check codeHarnessFechado == 141
+      for nome in ["medir_cache", "medir_mbvm_cache", "rodar_ab"]:
+        let exe = acharExe(nome, nome.toUpperAscii() & "_EXE", raiz)
+        check exe.len > 0
+        let (_, codeNormal) = execCmdEx(quoteShell(exe))
+        check codeNormal == 1
+        let (_, codeFechado) = execCmdEx(quoteShell(exe) & " 2>&-")
+        check codeFechado == 141
+    # Caso normal exit 3 preservado: bundle repetido apos record
+    # aprovado e cache hit, nao pipe quebrado.
+    let pedido3 = dir / "pedido-exit3.md"
+    let evid3 = dir / "evidencia-exit3.md"
+    let cache3 = dir / "vereditos-exit3.jsonl"
+    let rodadas3 = dir / "rodadas-exit3.md"
+    writeFile(pedido3, readFile(raiz / "casos" / "01-csv-resumo" /
+                                "pedido-refinado.md"))
+    writeFile(evid3, "testes passaram")
+    check run(["record", "--pedido", pedido3, "--evidencia", evid3,
+               "--rodada", "1", "--veredito", "APROVADA",
+               "--cache-db", cache3, "--rodadas", rodadas3]).code == 0
+    let hit3 = run(["bundle", "--pedido", pedido3, "--evidencia", evid3,
+                    "--rodada", "2", "--cache-db", cache3])
+    check hit3.code == 3
+    check "CACHE_LOCAL_HIT" in hit3.outp
+    removeDir(dir)

@@ -26,6 +26,7 @@
 
 import std/[asynchttpserver, asyncdispatch, json, strutils, os, uri]
 import avaliar_prompt, tokens, melhorar, pesquisa
+import ambiente  # pipe quebrado: stderr seguro + exit 141
 
 const page = staticRead("index.html")
 const MaxBodyBytes = 1_000_000
@@ -36,7 +37,9 @@ const MaxBodyBytes = 1_000_000
 # local de um usuario so; 512 MB transitorios por requisicao.
 const MaxLeituraBytes = 512_000_000
 let port = if paramCount() == 0: 18768 else: parseInt(paramStr(1))
-if port notin 1024..65535: quit("Porta inválida", 1)
+if port notin 1024..65535:
+  escreverErro("Porta inválida")
+  sairCli(1)
 proc address(): string = "127.0.0.1:" & $port
 
 const ParametrosMelhorar = ["nivel", "mercado", "max", "timeout",
@@ -192,4 +195,6 @@ proc handle(req: Request) {.async, gcsafe.} =
         "Rota nao encontrada: " & req.url.path}), headers)
 
 echo "http://", address()
+# Consumidor fechou o pipe antes da URL: nao servir as cegas.
+if codigoSaidaPipe(0) == 141: sairCli(0)
 waitFor newAsyncHttpServer(maxBody = MaxLeituraBytes).serve(Port(port), handle, "127.0.0.1")

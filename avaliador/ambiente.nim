@@ -304,13 +304,20 @@ proc liberarTravaArquivo*(trava: string) =
 proc fflushC(f: File): cint {.importc: "fflush", header: "<stdio.h>".}
 proc ferrorC(f: File): cint {.importc: "ferror", header: "<stdio.h>".}
 
+var escritaErroFalhou = false
+  ## Ciclo 29: stderr sozinho quebrado nao marcava ferror (o
+  ## writeLine do Nim levanta IOError sem passar pelo indicador
+  ## do stdio), entao `binario 2>&-` saia com o codigo normal e
+  ## a mensagem perdida em silencio. A falha fica registrada
+  ## aqui e o codigo final vira 141 igual ao stdout quebrado.
+
 proc escreverErro*(mensagem: string) =
   ## Linha no stderr que nunca levanta: pipe de stderr fechado
   ## nao vira stack trace nem mascara o erro original.
   try:
     stderr.writeLine(mensagem)
   except IOError:
-    discard
+    escritaErroFalhou = true
 
 proc codigoSaidaPipe*(codigo: int): int =
   ## Codigo final da CLI: 141 se stdout ou stderr falharam ao
@@ -318,7 +325,8 @@ proc codigoSaidaPipe*(codigo: int): int =
   ## fflush antes p/ saida pequena ainda no buffer tambem contar.
   discard fflushC(stdout)
   discard fflushC(stderr)
-  if ferrorC(stdout) != 0 or ferrorC(stderr) != 0: 141
+  if escritaErroFalhou or ferrorC(stdout) != 0 or
+     ferrorC(stderr) != 0: 141
   else: codigo
 
 proc sairC(codigo: cint) {.importc: "exit", header: "<stdlib.h>".}

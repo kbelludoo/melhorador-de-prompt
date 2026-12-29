@@ -128,6 +128,8 @@ proc analyzeMetric(nome: string, semVals, comVals: openArray[float], higherIsBet
 - **Wilcoxon signed-rank (exato)**: $W^+$={wilcT.wPlus:.1f}, $W^-$={wilcT.wMinus:.1f} ($n_{{!=0}}$={wilcT.nNonZero}) -> **$p$ = {wilcT.pValue:.6f}** — **{sigLabel}**
 """
 
+when isMainModule: import ambiente  # pipe quebrado: stderr seguro + exit 141
+
 when isMainModule:
   let raiz = parentDir(getAppDir())
   let expRoot = raiz / "trabalho" / "experimento"
@@ -136,8 +138,8 @@ when isMainModule:
   let chaveTxt = expRoot / "chave_global.txt"
 
   if not fileExists(resCsv) or not fileExists(verdCsv) or not fileExists(chaveTxt):
-    stderr.writeLine("Erro: resultados.csv, vereditos_cegos.csv ou chave_global.txt ausente.")
-    quit(1)
+    escreverErro("Erro: resultados.csv, vereditos_cegos.csv ou chave_global.txt ausente.")
+    sairCli(1)
 
   var chaveMap = initTable[string, tuple[a, b: string]]()
   for line in readFile(chaveTxt).splitLines():
@@ -203,3 +205,4 @@ when isMainModule:
   echo analyzeMetric("3. Defeitos Graves (Crítico Cego — menor é melhor)", gravSem, gravCom, false)
   echo analyzeMetric("4. Tamanho do Binário em bytes (menor é melhor)", bytesSem, bytesCom, false)
   echo analyzeMetric("5. Latência Média em ms (menor é melhor)", msSem, msCom, false)
+  sairCli(0)  # 141 se o consumidor fechou o pipe no meio
