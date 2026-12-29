@@ -218,7 +218,7 @@ suite "corretor-cego CLI":
         $(%*{"gravado_em": epochTime(), "fontes": [
           {"titulo": "Fiat Uno 1994 ficha tecnica",
            "url": "https://exemplo.invalid/uno94",
-           "trecho": "motor 1.0, 58 cv"}]}))
+           "trecho": "O Uno 1994 tem motor 1.0, 58 cv"}]}))
     putEnv("CORRETOR_CEGO_CACHE_DIR", cacheDir)
     defer: delEnv("CORRETOR_CEGO_CACHE_DIR")
     # Com valor: consulta explicita.
@@ -250,7 +250,7 @@ suite "corretor-cego CLI":
                "--out", comPath]).code == 0
     let comTexto = readFile(comPath)
     let posFato = comTexto.find(
-      "# Referencia a confirmar (nao e requisito): motor 1.0, 58 cv")
+      "# Referencia a confirmar (nao e requisito): O Uno 1994 tem motor 1.0, 58 cv")
     check posFato > comTexto.find("ESCOPO / CENA")
     check posFato < comTexto.find("INTERFACES / CONTROLES")
     check "https://exemplo.invalid/uno94" in comTexto
@@ -261,3 +261,577 @@ suite "corretor-cego CLI":
           semJson["metricas_ancoradas"].getInt()
     check comJson["placeholders_nao_preenchidos"].getInt() ==
           semJson["placeholders_nao_preenchidos"].getInt()
+
+  test "check e refine --pesquisa com cache, sem rede, sem inflar nota":
+    # Cache pre-populado: fonte do assunto + lixo fora do assunto
+    # (cobertura do ciclo 15 tem que barrar o lixo nos dois).
+    let cacheDir = tmpDir / "cache-fontes-ciclo16"
+    createDir(cacheDir / "fontes")
+    proc semear(consulta: string, fontes: JsonNode) =
+      let chave = $secureHash(consulta & "|rapida|en-US|5")
+      writeFile(cacheDir / "fontes" / (chave & ".json"),
+        $(%*{"gravado_em": epochTime(), "fontes": fontes}))
+    semear("bicicleta aro 29", %*[
+      {"titulo": "Roda de bicicleta (Wikipedia pt)",
+       "url": "https://pt.wikipedia.org/wiki/Roda_de_bicicleta",
+       "trecho": "aro de 29 polegadas, manejo rapido"},
+      {"titulo": "Indonesia PDP Law",
+       "url": "https://exemplo.invalid/pdp",
+       "trecho": "Personal Data Protection Law"}])
+    semear("assunto sem fonte", %*[
+      {"titulo": "Indonesia PDP Law",
+       "url": "https://exemplo.invalid/pdp",
+       "trecho": "Personal Data Protection Law"}])
+    putEnv("CORRETOR_CEGO_CACHE_DIR", cacheDir)
+    defer: delEnv("CORRETOR_CEGO_CACHE_DIR")
+
+    let pedido = tmpDir / "pedido-bike-ciclo16.md"
+    writeFile(pedido, "[VISAO] monte uma bicicleta aro 29 rapida\n")
+
+    # check sem valor: consulta sai da VISAO; nota e exit iguais.
+    let sem = run(["check", pedido])
+    let com = run(["check", pedido, "--pesquisa"])
+    check com.code == sem.code
+    check "Fontes do assunto (referencia, nao mudam a nota)" in com.outp
+    check "Roda de bicicleta (Wikipedia pt)" in com.outp
+    check "Indonesia" notin com.outp
+    let semJ = parseJson(run(["check", pedido, "--json"]).outp)
+    let comJ = parseJson(run(["check", pedido, "--json",
+                              "--pesquisa"]).outp)
+    check comJ["nota"].getInt() == semJ["nota"].getInt()
+    check comJ["metricas_ancoradas"].getInt() ==
+          semJ["metricas_ancoradas"].getInt()
+    check comJ["consulta_pesquisa"].getStr() == "bicicleta aro 29"
+    check comJ["fontes"].len == 1
+    check comJ["fontes"][0]["url"].getStr() ==
+          "https://pt.wikipedia.org/wiki/Roda_de_bicicleta"
+    check "sugestoes_termos_vagos" in comJ  # campos antigos intactos
+    check "fontes" notin semJ  # sem --pesquisa, JSON como antes
+
+    # Aprovado continua aprovado (exit 0) com fontes ao lado.
+    let aprovado = raiz / "casos" / "01-csv-resumo" /
+                   "pedido-refinado.md"
+    let okCom = run(["check", aprovado, "--pesquisa",
+                     "bicicleta aro 29"])
+    check okCom.code == 0
+    check "100/100" in okCom.outp
+    check "Roda de bicicleta" in okCom.outp
+
+    # Sem fonte do assunto: aviso claro, exit conforme o check normal.
+    let semFonte = run(["check", aprovado, "--pesquisa",
+                        "assunto sem fonte"])
+    check semFonte.code == 0
+    check "Aviso: nenhuma fonte do assunto" in semFonte.outp
+    let semFonteJ = parseJson(run(["check", aprovado, "--json",
+      "--pesquisa", "assunto sem fonte"]).outp)
+    check semFonteJ["nota"].getInt() == 100
+    check semFonteJ["fontes"].len == 0
+    check "nenhuma fonte do assunto" in
+          semFonteJ["aviso_pesquisa"].getStr()
+    check run(["check", pedido, "--pesquisa",
+               "assunto sem fonte"]).code == sem.code
+
+    # refine sem pesquisa x com pesquisa: antes=depois nos numeros.
+    let refSem = parseJson(run(["refine", pedido, "--json"]).outp)
+    let refCom = parseJson(run(["refine", pedido, "--json",
+                                "--pesquisa"]).outp)
+    check refCom["antes"]["nota"].getInt() ==
+          refSem["antes"]["nota"].getInt()
+    check refCom["depois"]["nota"].getInt() ==
+          refSem["depois"]["nota"].getInt()
+    check refCom["depois"]["metricas_ancoradas"].getInt() ==
+          refSem["depois"]["metricas_ancoradas"].getInt()
+    check refCom["depois"]["placeholders_nao_preenchidos"].getInt() ==
+          refSem["depois"]["placeholders_nao_preenchidos"].getInt()
+    check refCom["delta"].getInt() == refSem["delta"].getInt()
+    check refCom["fontes"].len == 1
+    check "fontes" notin refSem
+    let refinado = refCom["refinado"].getStr()
+    check "REFERENCIAS PESQUISADAS (referencia, nao sao requisitos)" in
+          refinado
+    check "Indonesia" notin refinado
+    let posFato = refinado.find("aro de 29 polegadas")
+    check posFato > refinado.find("ESCOPO / CENA")
+    check posFato < refinado.find("INTERFACES / CONTROLES")
+
+    # refine --out grava o documento com referencias; stdin tambem.
+    let outPath = tmpDir / "refinado-bike-ciclo16.md"
+    let rOut = run(["refine", pedido, "--pesquisa",
+                    "--out", outPath])
+    check rOut.code == 0
+    check "Fontes do assunto anexadas como referencia: 1" in rOut.outp
+    check "REFERENCIAS PESQUISADAS" in readFile(outPath)
+    # Rodar de novo no ja-referenciado nao duplica.
+    let rDeNovo = run(["refine", outPath, "--pesquisa",
+                       "--out", tmpDir / "refinado-bike-2.md"])
+    check rDeNovo.code == 0
+    check "ja tem referencias pesquisadas" in rDeNovo.outp
+    check readFile(tmpDir / "refinado-bike-2.md")
+            .count("REFERENCIAS PESQUISADAS") == 1
+
+    # Sem fonte no refine: aviso, documento sem referencia, exit 0.
+    let rSemFonte = run(["refine", pedido, "--pesquisa",
+                         "assunto sem fonte"])
+    check rSemFonte.code == 0
+    check "Aviso: nenhuma fonte do assunto" in rSemFonte.outp
+    check "REFERENCIAS PESQUISADAS" notin rSemFonte.outp
+    check "PRIORIDADES" in rSemFonte.outp
+
+    # Nivel invalido continua erro claro nos dois.
+    check run(["check", pedido, "--pesquisa",
+               "--nivel", "turbo"]).code == 1
+    check run(["refine", pedido, "--pesquisa",
+               "--nivel", "turbo"]).code == 1
+    # refine basico sem pesquisa e arquivo inexistente.
+    check run(["refine", pedido]).code == 0
+    check run(["refine", tmpDir / "nao-existe.md"]).code == 1
+
+  test "robustez pesquisa: sem rede, stopwords, cache corrompido, teto":
+    # Sem rede externa: PATH vazio = sem curl/wget p/ a CLI filha.
+    let cacheDir = tmpDir / "cache-fontes-ciclo17"
+    createDir(cacheDir / "fontes")
+    putEnv("CORRETOR_CEGO_CACHE_DIR", cacheDir)
+    let pathOriginal = getEnv("PATH")
+    putEnv("PATH", "/nonexistent")
+    defer:
+      putEnv("PATH", pathOriginal)
+      delEnv("CORRETOR_CEGO_CACHE_DIR")
+    let aprovado = raiz / "casos" / "01-csv-resumo" /
+                   "pedido-refinado.md"
+    let pedido = tmpDir / "pedido-bike-ciclo17.md"
+    writeFile(pedido, "[VISAO] monte uma bicicleta aro 29 rapida\n")
+
+    # Sem rede: prompt entrega o molde com aviso (antes: exit 1,
+    # molde perdido); check/refine mantem nota e exit.
+    let ini = epochTime()
+    let p = run(["prompt", "faca um Uno 94", "--pesquisa",
+                 "--sem-cache-fontes", "--timeout-pesquisa", "5"])
+    check p.code == 0
+    check "VISAO" in p.outp
+    check "Aviso: pesquisa nao respondeu" in p.outp
+    check "molde gerado sem referencias" in p.outp
+    let cOk = run(["check", aprovado, "--pesquisa",
+                   "bicicleta aro 29", "--sem-cache-fontes"])
+    check cOk.code == 0
+    check "100/100" in cOk.outp
+    check "Aviso: pesquisa nao respondeu" in cOk.outp
+    let semPesquisa = run(["check", pedido])
+    let cReprovado = run(["check", pedido, "--pesquisa",
+                          "--sem-cache-fontes"])
+    check cReprovado.code == semPesquisa.code
+    check "Aviso: pesquisa nao respondeu" in cReprovado.outp
+    let r = run(["refine", pedido, "--pesquisa",
+                 "--sem-cache-fontes"])
+    check r.code == 0
+    check "PRIORIDADES" in r.outp
+    check "Aviso: pesquisa nao respondeu" in r.outp
+    check "REFERENCIAS PESQUISADAS" notin r.outp
+    # Pesquisa direta e bundle sem rede: erro claro exit 1.
+    let direta = run(["pesquisa", "bicicleta aro 29",
+                      "--sem-cache-fontes"])
+    check direta.code == 1
+    check "Erro:" in direta.outp
+    let evid = tmpDir / "evidencia-ciclo17.md"
+    writeFile(evid, "testes passaram")
+    let b = run(["bundle", "--pedido", aprovado, "--evidencia", evid,
+                 "--rodada", "1", "--pesquisa", "bicicleta aro 29",
+                 "--sem-cache-fontes"])
+    check b.code == 1
+    check "Erro:" in b.outp
+    # Tudo acima sem travar: teto folgado p/ CI lenta.
+    check epochTime() - ini < 30.0
+
+    # Consulta vazia/so stopwords: nao busca lixo (nem chama
+    # curl: "not found" fora da saida), aviso/erro claro.
+    let stopDireta = run(["pesquisa", "faca um"])
+    check stopDireta.code == 1
+    check "sem assunto" in stopDireta.outp
+    check "not found" notin stopDireta.outp
+    let stopPrompt = run(["prompt", "faca um", "--pesquisa"])
+    check stopPrompt.code == 0
+    check "VISAO" in stopPrompt.outp
+    check "sem assunto" in stopPrompt.outp
+    check "not found" notin stopPrompt.outp
+    let stopCheck = run(["check", aprovado, "--pesquisa", "de a o"])
+    check stopCheck.code == 0
+    check "sem assunto" in stopCheck.outp
+    check "not found" notin stopCheck.outp
+    let stopJson = parseJson(run(["check", aprovado, "--json",
+      "--pesquisa", "de a o"]).outp)
+    check stopJson["nota"].getInt() == 100
+    check stopJson["fontes"].len == 0
+    check "sem assunto" in stopJson["aviso_pesquisa"].getStr()
+
+    # Cache corrompido (estrutura errada + futuro): miss sem
+    # crash, tenta a rede, aviso normal e arquivo ruim removido.
+    let chave = $secureHash("bicicleta aro 29|rapida|en-US|5")
+    let caminhoCache = cacheDir / "fontes" / (chave & ".json")
+    writeFile(caminhoCache,
+      "{\"gravado_em\":9999999999,\"fontes\":\"lixo\"}")
+    let corrompido = run(["check", aprovado, "--pesquisa",
+                          "bicicleta aro 29"])
+    check corrompido.code == 0
+    check "100/100" in corrompido.outp
+    check "Aviso: pesquisa nao respondeu" in corrompido.outp
+    check "unhandled exception" notin corrompido.outp
+    check not fileExists(caminhoCache)
+
+    # --timeout-pesquisa invalido: erro claro exit 1, sem buscar.
+    for valor in ["0", "999", "abc"]:
+      let t = run(["pesquisa", "bicicleta aro 29",
+                   "--timeout-pesquisa", valor])
+      check t.code == 1
+      check "--timeout-pesquisa" in t.outp
+      check "not found" notin t.outp
+    check run(["check", aprovado, "--pesquisa",
+               "--timeout-pesquisa", "0"]).code == 1
+    check run(["prompt", "faca um Uno 94", "--pesquisa",
+               "--timeout-pesquisa", "999"]).code == 1
+
+  test "record sem rede nao grava, status offline, JSON compativel":
+    # Rodada 2 do ciclo 17 (critico cego): record --pesquisa sem
+    # rede era o unico comando sem prova; e a compatibilidade do
+    # JSON (campos novos so com --pesquisa) nao estava fechada.
+    let cacheDir = tmpDir / "cache-fontes-ciclo17-r2"
+    createDir(cacheDir / "fontes")
+    putEnv("CORRETOR_CEGO_CACHE_DIR", cacheDir)
+    let pathOriginal = getEnv("PATH")
+    putEnv("PATH", "/nonexistent")
+    defer:
+      putEnv("PATH", pathOriginal)
+      delEnv("CORRETOR_CEGO_CACHE_DIR")
+    let aprovado = raiz / "casos" / "01-csv-resumo" /
+                   "pedido-refinado.md"
+    let evid = tmpDir / "evidencia-ciclo17-r2.md"
+    writeFile(evid, "testes passaram")
+    let rodadas = tmpDir / "rodadas-ciclo17-r2.md"
+    let cacheDb = tmpDir / "vereditos-ciclo17-r2.jsonl"
+    for f in [rodadas, cacheDb]:
+      if fileExists(f): removeFile(f)
+    # Sem rede: erro claro exit 1, igual pesquisa/bundle, e NADA
+    # gravado (sem veredito fantasma no cache nem em rodadas).
+    let rec = run(["record", "--pedido", aprovado,
+                   "--evidencia", evid, "--rodada", "1",
+                   "--veredito", "APROVADA", "--pesquisa",
+                   "bicicleta aro 29", "--sem-cache-fontes",
+                   "--cache-db", cacheDb, "--rodadas", rodadas])
+    check rec.code == 1
+    check "Erro:" in rec.outp
+    check "Veredito registrado" notin rec.outp
+    check not fileExists(rodadas)
+    check not fileExists(cacheDb)
+    # Stopwords no record: mesmo erro claro, tambem sem gravar.
+    let recStop = run(["record", "--pedido", aprovado,
+                       "--evidencia", evid, "--rodada", "1",
+                       "--veredito", "APROVADA", "--pesquisa",
+                       "de a o", "--cache-db", cacheDb,
+                       "--rodadas", rodadas])
+    check recStop.code == 1
+    check "sem assunto" in recStop.outp
+    check not fileExists(rodadas)
+    # Status e offline: sem rodadas exit 1; REPROVADA exit 1 e
+    # APROVADA exit 0 mesmo com PATH vazio (sem curl/wget).
+    let stVazio = run(["status", "--rodadas", rodadas])
+    check stVazio.code == 1
+    check "SEM RODADAS" in stVazio.outp
+    writeFile(rodadas,
+      "| Rodada 1 | graves=0 medios=5 menores=2 REPROVADA | x |\n")
+    check run(["status", "--rodadas", rodadas]).code == 1
+    writeFile(rodadas,
+      "| Rodada 2 | graves=0 medios=0 menores=1 APROVADA | x |\n")
+    let stOk = run(["status", "--rodadas", rodadas])
+    check stOk.code == 0
+    check "STATUS: APROVADA" in stOk.outp
+
+    # Compatibilidade: sem --pesquisa o JSON e o antigo (sem
+    # consulta_pesquisa/fontes/aviso_pesquisa); com --pesquisa sem
+    # assunto, fontes=[] + aviso_pesquisa e TODOS os campos
+    # antigos com o mesmo valor (nota/exit intactos).
+    let semJ = parseJson(run(["check", aprovado, "--json"]).outp)
+    for campo in ["consulta_pesquisa", "fontes", "aviso_pesquisa"]:
+      check campo notin semJ
+    let comRun = run(["check", aprovado, "--json",
+                      "--pesquisa", "de a o"])
+    check comRun.code == 0
+    let comJ = parseJson(comRun.outp)
+    check comJ["fontes"].len == 0
+    check "sem assunto" in comJ["aviso_pesquisa"].getStr()
+    check comJ["consulta_pesquisa"].getStr() == "de a o"
+    for campo, valor in semJ:
+      check campo in comJ
+      check comJ[campo] == valor
+    # Idem no refine: sem --pesquisa sem campos novos; com
+    # stopwords, fontes=[] + aviso e refinado/notas identicos.
+    let pedido = tmpDir / "pedido-bike-ciclo17-r2.md"
+    writeFile(pedido, "[VISAO] monte uma bicicleta aro 29 rapida\n")
+    let refSem = parseJson(run(["refine", pedido, "--json"]).outp)
+    for campo in ["consulta_pesquisa", "fontes", "aviso_pesquisa"]:
+      check campo notin refSem
+    let refCom = parseJson(run(["refine", pedido, "--json",
+                                "--pesquisa", "de a o"]).outp)
+    check refCom["fontes"].len == 0
+    check "sem assunto" in refCom["aviso_pesquisa"].getStr()
+    for campo in ["refinado", "antes", "depois", "delta",
+                  "conflitos", "pendencias"]:
+      check refCom[campo] == refSem[campo]
+
+  test "complementar do termo especifico via cache, sem rede":
+    # Ciclo 19: fonte principal generica no cache + ficha
+    # especifica no cache da busca complementar ("Fiat Uno 1994
+    # ficha tecnica", mercado pt-BR) -> ESCOPO abre com o fato de
+    # 1994. PATH vazio prova que nao tocou a rede. Cache negativo
+    # da complementar (bicicleta) mantem o generico com limite
+    # registrado, tambem sem rede.
+    let cacheDir = tmpDir / "cache-fontes-ciclo19"
+    createDir(cacheDir / "fontes")
+    proc semear(chaveBruta: string, fontes: JsonNode) =
+      let chave = $secureHash(chaveBruta)
+      writeFile(cacheDir / "fontes" / (chave & ".json"),
+        $(%*{"gravado_em": epochTime(), "fontes": fontes}))
+    semear("Uno 94|rapida|en-US|5", %*[
+      {"titulo": "Fiat Uno (Wikipedia pt)",
+       "url": "https://pt.wikipedia.org/wiki/Fiat_Uno",
+       "trecho": "automovel compacto lancado na Europa em 1983"}])
+    semear("Fiat Uno 1994 ficha tecnica|complementar|pt-BR|5", %*[
+      {"titulo": "Fiat Uno 1994 ficha tecnica",
+       "url": "https://exemplo.invalid/uno94",
+       "trecho": "O Uno 1994 tem motor 1.0 de 58 cv."}])
+    semear("bicicleta aro 29|rapida|en-US|5", %*[
+      {"titulo": "Roda de bicicleta (Wikipedia pt)",
+       "url": "https://pt.wikipedia.org/wiki/Roda_de_bicicleta",
+       "trecho": "roda desenhada para bicicletas, com aro e raios"}])
+    semear("bicicleta aro 29 polegadas|complementar|pt-BR|5", %*[])
+    putEnv("CORRETOR_CEGO_CACHE_DIR", cacheDir)
+    let pathOriginal = getEnv("PATH")
+    putEnv("PATH", "/nonexistent")
+    defer:
+      putEnv("PATH", pathOriginal)
+      delEnv("CORRETOR_CEGO_CACHE_DIR")
+    let uno = run(["prompt", "faca um Uno 94", "--pesquisa"])
+    check uno.code == 0
+    let escopoUno = uno.outp[uno.outp.find("ESCOPO / CENA") ..<
+                             uno.outp.find("INTERFACES / CONTROLES")]
+    check "Uno 1994 tem motor 1.0 de 58 cv" in escopoUno
+    check escopoUno.find("Uno 1994 tem motor") <
+          escopoUno.find("automovel compacto")
+    check "Limite da pesquisa" notin escopoUno
+    let bike = run(["prompt", "monte uma bicicleta aro 29",
+                    "--pesquisa"])
+    check bike.code == 0
+    let escopoBike = bike.outp[bike.outp.find("ESCOPO / CENA") ..<
+                               bike.outp.find("INTERFACES / CONTROLES")]
+    check "roda desenhada para bicicletas" in escopoBike
+    check "Limite da pesquisa: nenhuma fonte citada traz frase " &
+          "com o termo especifico 'aro 29'" in escopoBike
+    check "Aviso: pesquisa nao respondeu" notin bike.outp
+
+  test "melhorar: um passo com cache semeado, sem rede, nota e pendencias":
+    # Ciclo 20: melhorar = molde + pesquisa + dicas + nota +
+    # placeholders, num comando so. Cache semeado e PATH vazio
+    # provam que nao tocou a rede; "rapido" sai da consulta
+    # (pesquisa "Uno 94") e vira dica de metrica.
+    let cacheDir = tmpDir / "cache-fontes-ciclo20"
+    createDir(cacheDir / "fontes")
+    let chave = $secureHash("Uno 94|rapida|en-US|5")
+    writeFile(cacheDir / "fontes" / (chave & ".json"),
+      $(%*{"gravado_em": epochTime(), "fontes": [
+        {"titulo": "Fiat Uno 1994 ficha tecnica",
+         "url": "https://exemplo.invalid/uno94",
+         "trecho": "O Uno 1994 tem motor 1.0, 58 cv"}]}))
+    putEnv("CORRETOR_CEGO_CACHE_DIR", cacheDir)
+    let pathOriginal = getEnv("PATH")
+    putEnv("PATH", "/nonexistent")
+    defer:
+      putEnv("PATH", pathOriginal)
+      delEnv("CORRETOR_CEGO_CACHE_DIR")
+    let r = run(["melhorar", "faca um Uno 94 rapido"])
+    check r.code == 0
+    check "Consulta de pesquisa: Uno 94" in r.outp
+    check "[VISAO] faca um Uno 94 rapido" in r.outp
+    let escopo = r.outp[r.outp.find("ESCOPO / CENA") ..<
+                        r.outp.find("INTERFACES / CONTROLES")]
+    check "Referencia a confirmar (nao e requisito): " &
+          "O Uno 1994 tem motor 1.0, 58 cv" in escopo
+    check "https://exemplo.invalid/uno94" in r.outp
+    check "Dicas: termos vagos" in r.outp
+    check "'rapido' ->" in r.outp
+    check "P99" in r.outp
+    check "Resumo do melhorar" in r.outp
+    check "1 fonte(s) do assunto citadas no ESCOPO como referencia" in r.outp
+    check "Nota do molde ainda sem preencher:" in r.outp
+    check "/100" in r.outp
+    check "Falta preencher:" in r.outp
+    check "placeholder(s) <...>" in r.outp
+    check "<requisito mais importante>" in r.outp
+    check "Proximo passo:" in r.outp
+    # Rodada 2: penalidade explicita no resumo (componentes -
+    # penalidades = nota) e placeholders do molde inteiro,
+    # incluindo ';' e <N> que o contador antigo escondia.
+    check "penalidades: placeholders -15 (13 nao preenchidos)" in r.outp
+    check "Falta preencher: 13 placeholder(s)" in r.outp
+    check "<o que nunca pode quebrar; sem excecao nao tratada, " &
+          "sem dependencia externa>" in r.outp
+    check "<SO, hardware/runtime>" in r.outp
+    check "#   - <N>" in r.outp
+    # Nota do resumo = nota do molde com pesquisa (fato citado
+    # nao infla) e = nota do molde sem pesquisa.
+    let comPath = tmpDir / "melhorar-com.md"
+    let semPath = tmpDir / "melhorar-sem.md"
+    let rc = run(["melhorar", "faca um Uno 94 rapido",
+                  "--out", comPath])
+    check rc.code == 0
+    check "Template gerado:" in rc.outp
+    check "Nota do molde ainda sem preencher:" in rc.outp
+    let comTexto = readFile(comPath)
+    check "Resumo do melhorar" notin comTexto
+    check "Dicas: termos vagos" notin comTexto
+    check "O Uno 1994 tem motor 1.0, 58 cv" in comTexto
+    check run(["prompt", "faca um Uno 94 rapido",
+               "--out", semPath]).code == 0
+    let comJson = parseJson(run(["check", "--json", comPath]).outp)
+    let semJson = parseJson(run(["check", "--json", semPath]).outp)
+    check comJson["nota"].getInt() == semJson["nota"].getInt()
+    check ("Nota do molde ainda sem preencher: " &
+           $comJson["nota"].getInt() & "/100") in rc.outp
+    # Rodada 2: melhorar e avaliador contam os MESMOS placeholders
+    # (fonte unica): 13 nos dois, lista do JSON inteira no resumo,
+    # e a conta componentes - penalidades + ajuste = nota.
+    check comJson["placeholders_nao_preenchidos"].getInt() == 13
+    check comJson["placeholders_lista"].len == 13
+    check semJson["placeholders_nao_preenchidos"].getInt() == 13
+    for item in comJson["placeholders_lista"]:
+      check item.getStr() in rc.outp
+    check comJson["penalidade_placeholders"].getInt() == 15
+    check comJson["estrutura"].getInt() +
+          comJson["verificabilidade"].getInt() +
+          comJson["anti_vagueza"].getInt() -
+          comJson["penalidade_placeholders"].getInt() -
+          comJson["penalidade_conflitos"].getInt() -
+          comJson["penalidade_tamanho"].getInt() +
+          comJson["ajuste_limite"].getInt() ==
+          comJson["nota"].getInt()
+    # Penalidade explicita tambem no check (texto), nao so no resumo.
+    check "penalidades: placeholders -15 (13 nao preenchidos)" in
+          run(["check", comPath]).outp
+    # --mercado/--max sao interface do melhorar (documentados no
+    # --help): cache semeado na chave pt-BR|max=2 prova que valem.
+    let chavePt = $secureHash("Uno 94|rapida|pt-BR|2")
+    writeFile(cacheDir / "fontes" / (chavePt & ".json"),
+      $(%*{"gravado_em": epochTime(), "fontes": [
+        {"titulo": "Fiat Uno 1994 ficha tecnica pt",
+         "url": "https://exemplo.invalid/uno94pt",
+         "trecho": "O Uno 1994 tem motor 1.0, 58 cv"}]}))
+    let rPt = run(["melhorar", "faca um Uno 94 rapido",
+                   "--mercado", "pt-BR", "--max", "2"])
+    check rPt.code == 0
+    check "https://exemplo.invalid/uno94pt" in rPt.outp
+    check run(["melhorar", "faca um Uno 94", "--max", "abc"]).code == 1
+    # Sem rede e sem cache: molde com aviso, exit 0.
+    let semRede = run(["melhorar", "faca um Uno 94 rapido",
+                       "--sem-cache-fontes",
+                       "--timeout-pesquisa", "5"])
+    check semRede.code == 0
+    check "[VISAO] faca um Uno 94 rapido" in semRede.outp
+    check "Aviso: pesquisa nao respondeu" in semRede.outp
+    # Sem curl/wget, o aviso e a mensagem clara nos dois
+    # sistemas: no Windows o execCmd levanta OSError
+    # ("File not found.") e isso nao pode vazar p/ o usuario.
+    check "precisa de curl ou wget" in semRede.outp
+    check "File not found" notin semRede.outp
+    check "Nota do molde ainda sem preencher:" in semRede.outp
+    check "Falta preencher:" in semRede.outp
+    # So stopwords: molde com aviso, exit 0, sem buscar lixo.
+    let stop = run(["melhorar", "faca um"])
+    check stop.code == 0
+    check "sem assunto" in stop.outp
+    check "Nota do molde ainda sem preencher:" in stop.outp
+    # Erros claros: sem pedido, nivel e timeout invalidos.
+    check run(["melhorar"]).code == 1
+    check run(["melhorar", "faca um Uno 94",
+               "--nivel", "turbo"]).code == 1
+    check run(["melhorar", "faca um Uno 94",
+               "--timeout-pesquisa", "0"]).code == 1
+    check run(["melhorar", "faca um Uno 94",
+               "--timeout-pesquisa", "abc"]).code == 1
+    # Ajuda lista o comando novo, com --mercado/--max documentados.
+    let ajuda = run(["--help"]).outp
+    check "melhorar \"<pedido curto>\"" in ajuda
+    check "[--out pedido-refinado.md] [--mercado en-US] [--max 5]" in ajuda
+
+  test "ciclo23: <valor> conta igual no melhorar, check e check --json":
+    # Palavra minuscula solta e pendencia; tag HTML, comparador e
+    # <arquivo> entre crases nao sao. Melhorar com <valor> no pedido:
+    # resumo, check texto e check --json do molde concordam (14).
+    let moldePath = tmpDir / "melhorar-valor.md"
+    let r = run(["melhorar", "faca um app com <valor>",
+                 "--sem-cache-fontes", "--out", moldePath])
+    check r.code == 0
+    check "#   - <valor>" in r.outp
+    let j = parseJson(run(["check", "--json", moldePath]).outp)
+    check j["placeholders_nao_preenchidos"].getInt() == 14
+    check j["placeholders_lista"].len == 14
+    check "<valor>" in $j["placeholders_lista"]
+    check ("Falta preencher: " &
+           $j["placeholders_nao_preenchidos"].getInt() &
+           " placeholder(s)") in r.outp
+    check ("penalidades: placeholders -" &
+           $j["penalidade_placeholders"].getInt() & " (14 nao " &
+           "preenchidos)") in run(["check", moldePath]).outp
+    # Arquivo direto: so <valor> e <arquivo> solto contam.
+    let direto = tmpDir / "valor-direto.md"
+    writeFile(direto, "[VISAO] app que mostra <valor> do <arquivo> " &
+      "em <br> <div> pagina, media <= 30 ms, uso: `<arquivo>`\n")
+    let jd = parseJson(run(["check", "--json", direto]).outp)
+    check jd["placeholders_lista"] == %*["<valor>", "<arquivo>"]
+
+  test "ciclo23: bundle avisa bytes cortados e --evidencia-max inclui o fim":
+    let ped = tmpDir / "ped-c23.md"
+    let ev = tmpDir / "ev-c23.md"
+    writeFile(ped, "Pedido de teste do ciclo 23.")
+    writeFile(ev, repeat("linha de evidencia repetitiva 0123456789\n", 200) &
+                  "LIMITE-FINAL-DA-EVIDENCIA\n")
+    let cacheDb = tmpDir / "cache-c23.jsonl"
+    if fileExists(cacheDb): removeFile(cacheDb)
+    let outCortado = tmpDir / "pacote-c23-cortado.md"
+    let rc = run(["bundle", "--pedido", ped, "--evidencia", ev,
+                  "--rodada", "1", "--out", outCortado,
+                  "--cache-db", cacheDb, "--json-stats"])
+    check rc.code == 0
+    let jc = parseJson(rc.outp)
+    check jc["evidencia_max"].getInt() == 4096
+    check jc["evidencia_cortados"].getInt() > 0
+    check jc["evidencia_bytes"].getInt() ==
+          jc["evidencia_cortados"].getInt() + 4096 -
+          ("... [evidencia truncada: cortados " &
+           $jc["evidencia_cortados"].getInt() & " de " &
+           $jc["evidencia_bytes"].getInt() &
+           " bytes (limite 4096); o fim da evidencia NAO foi " &
+           "mostrado -- aumente --max-evidencia/--evidencia-max " &
+           "para incluir]").len - 1
+    let docCortado = readFile(outCortado)
+    check ("evidencia truncada: cortados " &
+           $jc["evidencia_cortados"].getInt() & " de " &
+           $jc["evidencia_bytes"].getInt() & " bytes (limite 4096)") in
+          docCortado
+    check "LIMITE-FINAL-DA-EVIDENCIA" notin docCortado
+    # Limite maior pelo alias novo: evidencia inteira, fim presente,
+    # audit_key diferente (o critico ve outro texto); repetir o
+    # mesmo limite repete a chave.
+    let outInteiro = tmpDir / "pacote-c23-inteiro.md"
+    let ri = run(["bundle", "--pedido", ped, "--evidencia", ev,
+                  "--rodada", "1", "--out", outInteiro,
+                  "--cache-db", cacheDb, "--json-stats",
+                  "--evidencia-max", "100000"])
+    check ri.code == 0
+    let ji = parseJson(ri.outp)
+    check ji["evidencia_cortados"].getInt() == 0
+    check ji["evidencia_max"].getInt() == 100000
+    check "LIMITE-FINAL-DA-EVIDENCIA" in readFile(outInteiro)
+    check "evidencia truncada" notin readFile(outInteiro)
+    check ji["audit_key"].getStr() != jc["audit_key"].getStr()
+    let ri2 = run(["bundle", "--pedido", ped, "--evidencia", ev,
+                   "--rodada", "1", "--cache-db", cacheDb,
+                   "--json-stats", "--max-evidencia", "100000"])
+    check parseJson(ri2.outp)["audit_key"].getStr() ==
+          ji["audit_key"].getStr()
+    check "--evidencia-max" in run(["--help"]).outp

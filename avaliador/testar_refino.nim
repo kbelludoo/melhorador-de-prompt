@@ -2,7 +2,7 @@
 ## Requer os binarios avaliar_prompt e web compilados ao lado deste arquivo
 ## (ou no diretorio do executavel de teste / variaveis AVALIADOR_EXE e WEB_EXE).
 import std/[unittest, os, osproc, json, strutils, net, monotimes, times,
-            algorithm, math, streams]
+            algorithm, math, streams, sha1, strtabs]
 
 proc acharExe(nome, envVar: string): string =
   let doEnv = getEnv(envVar)
@@ -52,12 +52,14 @@ proc check(text: string, code = 0): JsonNode =
 var port = 0
 
 proc request(metodo, rota: string, body = "",
-             headers: openArray[(string, string)] = []): tuple[code: int, body: string] =
+             headers: openArray[(string, string)] = [],
+             host = ""): tuple[code: int, body: string] =
   ## HTTP cru: controle total de Host/Origin, sem excecao em 4xx.
   let sock = newSocket()
   defer: sock.close()
   sock.connect("127.0.0.1", Port(port), timeout = 3000)
-  var req = metodo & " " & rota & " HTTP/1.1\r\nHost: 127.0.0.1:" & $port &
+  var req = metodo & " " & rota & " HTTP/1.1\r\nHost: " &
+            (if host.len > 0: host else: "127.0.0.1:" & $port) &
             "\r\nContent-Length: " & $body.len & "\r\nConnection: close\r\n"
   for (k, v) in headers:
     req.add(k & ": " & v & "\r\n")
@@ -165,6 +167,113 @@ suite "refinador local (CLI + HTTP)":
     check code == 200
     check parseJson(body) == base
     echo "HTTP OK"
+
+  test "HTTP melhorar: cache semeado sem rede, molde+aviso sem pesquisa":
+    # Ciclo 22: web ganha o melhorar (mesmo nucleo da CLI). Cache
+    # semeado + PATH vazio no processo da web provam que nao tocou
+    # a rede externa; pesquisa=0 e o parametro de teste/sem rede.
+    let cacheDir = tmpDir / "cache-fontes-ciclo22"
+    createDir(cacheDir / "fontes")
+    let chave = $secureHash("Uno 94|rapida|en-US|5")
+    writeFile(cacheDir / "fontes" / (chave & ".json"),
+      $(%*{"gravado_em": epochTime(), "fontes": [
+        {"titulo": "Fiat Uno 1994 ficha tecnica",
+         "url": "https://exemplo.invalid/uno94",
+         "trecho": "O Uno 1994 tem motor 1.0, 58 cv"}]}))
+    let probe = newSocket()
+    probe.bindAddr(Port(0), "127.0.0.1")
+    port = int(probe.getLocalAddr()[1])
+    probe.close()
+    var env = newStringTable()
+    for k, v in envPairs(): env[k] = v
+    env["CORRETOR_CEGO_CACHE_DIR"] = cacheDir
+    env["PATH"] = "/nonexistent"
+    let procWeb = startProcess(web, workingDir = tmpDir, args = [$port],
+                               env = env, options = {poUsePath})
+    defer:
+      procWeb.terminate()
+      discard procWeb.waitForExit(5000)
+      procWeb.close()
+    var status = 0
+    var html = ""
+    for attempt in 1 .. 50:
+      try:
+        (status, html) = request("GET", "/")
+        break
+      except OSError:
+        sleep(40)
+    check status == 200
+    check "id=\"improve\"" in html
+    check "/melhorar" in html
+    check "pesquisar o assunto" in html
+    let h = [("X-Prompt", "1")]
+    let pedido = "faca um Uno 94 rapido"
+    # Seguranca local igual a do /refinar: sem X-Prompt, Origin de
+    # fora ou Host errado nao dispara pesquisa nem le resposta.
+    check request("POST", "/melhorar", pedido).code == 403
+    check request("POST", "/melhorar", pedido,
+                  [("X-Prompt", "1"),
+                   ("Origin", "http://example.org")]).code == 403
+    check request("POST", "/melhorar", pedido, h,
+                  host = "example.org").code == 403
+    check request("GET", "/melhorar").code == 404
+    # Com cache semeado: molde, fato citado no ESCOPO, dicas, nota
+    # e placeholders num JSON so.
+    let inicio = getMonoTime()
+    let (code, body) = request("POST", "/melhorar", pedido, h)
+    let ms = float((getMonoTime() - inicio).inNanoseconds) / 1e6
+    check code == 200
+    let d = parseJson(body)
+    check d["consulta_pesquisa"].getStr() == "Uno 94"
+    check d["fontes"].len == 1
+    check d["fontes"][0]["url"].getStr() ==
+          "https://exemplo.invalid/uno94"
+    check "aviso_pesquisa" notin d
+    let molde = d["molde"].getStr()
+    check "[VISAO] faca um Uno 94 rapido" in molde
+    let escopo = molde[molde.find("ESCOPO / CENA") ..<
+                       molde.find("INTERFACES / CONTROLES")]
+    check "Referencia a confirmar (nao e requisito): " &
+          "O Uno 1994 tem motor 1.0, 58 cv" in escopo
+    check d["dicas"].len == 1
+    check d["dicas"][0]["termo"].getStr() == "rapido"
+    check "P99" in d["dicas"][0]["metrica_sugerida"].getStr()
+    check d["nota"].getInt() == d["depois"]["nota"].getInt()
+    check "penalidades: placeholders -15 (13 nao preenchidos)" in
+          d["resumo_nota"].getStr()
+    check d["placeholders_nao_preenchidos"].getInt() == 13
+    check d["placeholders_lista"].len == 13
+    check "<N>" in $d["placeholders_lista"]
+    check d["secoes_sem_conteudo"].len > 0
+    echo "HTTP melhorar com cache semeado: ", ms.formatFloat(ffDecimal, 1),
+         " ms, nota ", d["nota"].getInt(), "/100"
+    check ms < 3000
+    # Sem pesquisa (pesquisa=0): molde com aviso, sem fato, mesma
+    # nota (fato citado nao infla) e mesmas dicas/placeholders.
+    let (codeSem, bodySem) = request(
+      "POST", "/melhorar?pesquisa=0", pedido, h)
+    check codeSem == 200
+    let sem = parseJson(bodySem)
+    check "pesquisa desligada" in sem["aviso_pesquisa"].getStr()
+    check sem["fontes"].len == 0
+    check "O Uno 1994 tem motor" notin sem["molde"].getStr()
+    check sem["nota"].getInt() == d["nota"].getInt()
+    check sem["placeholders_lista"] == d["placeholders_lista"]
+    check sem["dicas"] == d["dicas"]
+    # So stopwords: molde com aviso, 200, sem buscar lixo.
+    let (codeStop, bodyStop) = request("POST", "/melhorar", "faca um", h)
+    check codeStop == 200
+    check "sem assunto" in parseJson(bodyStop)["aviso_pesquisa"].getStr()
+    # Parametro/pedido invalido: 400 com erro, sem molde.
+    for rota in ["/melhorar?nivel=turbo", "/melhorar?timeout=0",
+                 "/melhorar?timeout=121", "/melhorar?max=abc",
+                 "/melhorar?max=0", "/melhorar?mercado=pt_BR!",
+                 "/melhorar?pesquisa=2"]:
+      let (c, b) = request("POST", rota, pedido, h)
+      check c == 400
+      check parseJson(b)["erro"].getStr().len > 0
+    check request("POST", "/melhorar", " ", h).code == 400
+    check request("POST", "/melhorar", "\xff", h).code == 400
 
   test "tempos e tamanho dos binarios":
     var timesMs: seq[float] = @[]

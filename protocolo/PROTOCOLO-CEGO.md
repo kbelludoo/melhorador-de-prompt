@@ -91,6 +91,9 @@ Todo envio ao crítico cego deve preservar o **KV-cache / Prompt Caching por pre
 
 Quando `corretor-cego` estiver instalado no `PATH`:
 - `corretor-cego prompt "<pedido>"` — refina o pedido inicial.
+- `corretor-cego check <arquivo> [--pesquisa]` — pontua o pedido; com `--pesquisa`, mostra fontes do assunto sem mudar a nota.
+- `corretor-cego refine <arquivo> [--pesquisa] [--out arquivo]` — refina pedido existente; com `--pesquisa`, anexa fontes como referência (não requisito).
+- Pesquisa (`--pesquisa`/`pesquisa`): `--timeout-pesquisa <segundos>` é o teto total de espera de rede (1 a 120, padrão 45, dividido por todas as tentativas), com margem declarada de parede ≤ teto + 1 s para partida do processo/curl, parse, cache e impressão (medido: teto 3 s → 3.019 ms, teto 2 s → 2.024 ms); consulta vazia/só stopwords não busca; sem rede, `prompt` entrega o molde e `check`/`refine` mantêm nota/exit com aviso, `pesquisa`/`bundle`/`record` dão erro claro exit 1 sem gravar nada, e `status` é offline; cache de fontes corrompido vira miss e regrava, com tolerância de relógio de 5 min para `gravado_em` no futuro (+299 s aceito, +301 s miss); sem `--pesquisa`, o JSON de `check`/`refine` é o antigo, e `consulta_pesquisa`/`fontes`/`aviso_pesquisa` só aparecem com `--pesquisa`.
 - `corretor-cego next` — inicia a rodada de melhoria.
 - `corretor-cego bundle` — gera o pacote isolado de evidências sem `src/`.
 - `corretor-cego record` — registra o veredito do auditor independente.

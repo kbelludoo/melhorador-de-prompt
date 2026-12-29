@@ -30,15 +30,33 @@ proc stripBom(s: string): string =
 proc normEol(s: string): string =
   s.replace("\r\n", "\n").replace("\r", "\n")
 
-proc truncateEvidence(s: string, maxBytes: int): string =
+proc truncateEvidence(s: string, maxBytes: int): tuple[texto: string,
+                                                        cortados: int] =
+  ## Corta a evidencia em maxBytes (marcador incluido) e AVISA no
+  ## proprio pacote quantos bytes ficaram de fora (ciclo 23: antes o
+  ## marcador nao dizia o tamanho do corte e limites no fim da
+  ## evidencia sumiam sem o critico saber). Sem corte: texto intacto
+  ## e cortados=0 -- pacote e audit_key identicos aos de antes.
   if maxBytes <= 0 or s.len <= maxBytes:
-    return s
-  const marker = "\n... [evidencia truncada para preservar orcamento de tokens]"
-  var keep = max(0, maxBytes - marker.len)
-  # Recua se cair no meio de um byte de continuacao UTF-8 (10xxxxxx)
-  while keep > 0 and (ord(s[keep]) and 0xC0) == 0x80:
-    dec keep
-  return s[0 ..< keep] & marker
+    return (s, 0)
+  # O marcador carrega os numeros do corte; o tamanho dele depende
+  # dos digitos, entao repete ate estabilizar (no maximo 2 voltas).
+  var cortados = s.len - maxBytes
+  var marker = ""
+  var keep = 0
+  for _ in 0 ..< 4:
+    marker = &"\n... [evidencia truncada: cortados {cortados} de " &
+             &"{s.len} bytes (limite {maxBytes}); o fim da evidencia " &
+             "NAO foi mostrado -- aumente --max-evidencia/" &
+             "--evidencia-max para incluir]"
+    keep = max(0, maxBytes - marker.len)
+    # Recua se cair no meio de um byte de continuacao UTF-8 (10xxxxxx)
+    while keep > 0 and (ord(s[keep]) and 0xC0) == 0x80:
+      dec keep
+    if s.len - keep == cortados:
+      break
+    cortados = s.len - keep
+  (s[0 ..< keep] & marker, cortados)
 
 proc commonPrefixLen(a, b: string): int =
   let lim = min(a.len, b.len)
@@ -59,6 +77,9 @@ type
     cacheEligible*: bool
     totalBytes*: int
     totalTokensEst*: int
+    evidenciaBytes*: int      ## tamanho original da evidencia
+    evidenciaCortados*: int   ## bytes cortados pelo limite (0 = inteira)
+    evidenciaMax*: int        ## limite aplicado (--max-evidencia)
 
 proc montarPacote*(pedidoPath, evidenciaPath: string, rodada, maxEvid: int): PacoteResult =
   ## Nucleo reutilizavel (CLI corretor-cego e montar_pacote_cego): monta o
@@ -70,11 +91,19 @@ proc montarPacote*(pedidoPath, evidenciaPath: string, rodada, maxEvid: int): Pac
   if rodada < 1:
     raise newException(ValueError, "--rodada deve ser um inteiro >= 1")
   if maxEvid < 128:
-    raise newException(ValueError, "--max-evidencia deve ser >= 128")
+    raise newException(ValueError,
+      "--max-evidencia/--evidencia-max deve ser >= 128")
 
   let pedidoNorm = normEol(stripBom(readFile(pedidoPath))).strip(leading = false, trailing = true)
   let evidRaw = normEol(stripBom(readFile(evidenciaPath))).strip(leading = false, trailing = true)
-  let evidComp = truncateEvidence(evidRaw, maxEvid)
+  let (evidComp, evidCortados) = truncateEvidence(evidRaw, maxEvid)
+  # Efeito na audit_key: a chave e hash(prefixo + evidencia COMO
+  # MOSTRADA, marcador incluido). Evidencia que cabe no limite:
+  # chave identica a de sempre. Evidencia cortada: o marcador novo
+  # (com os bytes cortados) muda a chave uma vez em relacao ao
+  # formato antigo -- cache miss unico, correto, porque o critico
+  # ve texto diferente; mudar o limite tambem muda a chave, pois
+  # muda o que o critico ve. Padrao segue 4096.
 
   let bloco2 = "## Especificacao Fixa do Projeto (Bloco 2 - Cacheavel)\n\n" & pedidoNorm
   let prefix = normEol(Bloco1Fixo) & "\n\n" & bloco2 & "\n\n" & Delimiter & "\n"
@@ -91,7 +120,10 @@ proc montarPacote*(pedidoPath, evidenciaPath: string, rodada, maxEvid: int): Pac
     prefixTokensEst: estimateTokens(prefix.len),
     cacheEligible: estimateTokens(prefix.len) >= 1024,
     totalBytes: fullDoc.len,
-    totalTokensEst: estimateTokens(fullDoc.len)
+    totalTokensEst: estimateTokens(fullDoc.len),
+    evidenciaBytes: evidRaw.len,
+    evidenciaCortados: evidCortados,
+    evidenciaMax: maxEvid
   )
 
 proc buscarVeredito*(cacheDbPath, auditKey: string): string =
@@ -156,7 +188,9 @@ Opcoes:
   --gate <pass|fail>       Resultado do Gate 0 deterministico (padrao: pass)
   --out <arquivo>          Caminho para gravar o pacote montado
   --prev <arquivo>         Pacote da rodada anterior para medir prefixo comum byte a byte
-  --max-evidencia <bytes>  Limite de bytes para a evidencia (padrao: 4096)
+  --max-evidencia <bytes>  Limite de bytes da evidencia (padrao: 4096;
+                           alias: --evidencia-max). Se cortar, o pacote
+                           avisa quantos bytes ficaram de fora
   --cache-db <arquivo>     Banco JSONL local de vereditos auditados (Nivel 0, 0 tokens)
   --record-veredito <txt>  Registra veredito no --cache-db para a chave atual e sai (exit 0)
   --json-stats             Imprime metricas de cache e tokens em JSON no stdout
@@ -223,12 +257,12 @@ when isMainModule:
             p.next()
             if p.kind == cmdArgument: prevPath = p.key
             else: raise newException(ValueError, "Faltou valor para --prev")
-        of "max-evidencia":
+        of "max-evidencia", "evidencia-max":
           var v = p.val
           if v.len == 0:
             p.next()
             if p.kind == cmdArgument: v = p.key
-            else: raise newException(ValueError, "Faltou valor para --max-evidencia")
+            else: raise newException(ValueError, "Faltou valor para --" & p.key)
           maxEvid = parseInt(v)
         of "cache-db":
           if p.val.len > 0: cacheDbPath = p.val
@@ -290,6 +324,9 @@ when isMainModule:
           "common_prefix_bytes": prefixBytes,
           "cache_hit_pct": 100.0,
           "audit_key": auditKey,
+          "evidencia_bytes": pacote.evidenciaBytes,
+          "evidencia_cortados": pacote.evidenciaCortados,
+          "evidencia_max": pacote.evidenciaMax,
           "local_cache_hit": true,
           "veredito_cache": savedVeredito
         })
@@ -323,6 +360,9 @@ when isMainModule:
         "common_prefix_bytes": commonPrefixBytes,
         "cache_hit_pct": round(cacheHitPct * 100.0) / 100.0,
         "audit_key": auditKey,
+        "evidencia_bytes": pacote.evidenciaBytes,
+        "evidencia_cortados": pacote.evidenciaCortados,
+        "evidencia_max": pacote.evidenciaMax,
         "local_cache_hit": false
       }
       echo $j
@@ -330,6 +370,8 @@ when isMainModule:
       echo fullDoc
     else:
       echo &"Pacote cego gerado: {outPath} | prefix_bytes={prefixBytes} (~{prefixTokensEst} tokens, cache_eligible={cacheEligible}) | total_bytes={totalBytes}"
+      if pacote.evidenciaCortados > 0:
+        stderr.writeLine(&"Aviso: evidencia truncada: cortados {pacote.evidenciaCortados} de {pacote.evidenciaBytes} bytes (limite {pacote.evidenciaMax}); aumente --max-evidencia/--evidencia-max para incluir o fim.")
   except CatchableError as e:
     stderr.writeLine("Erro: " & e.msg)
     quit(1)

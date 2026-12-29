@@ -1,4 +1,4 @@
-import std/[unittest, os, osproc, json, strutils, sha1]
+import std/[unittest, os, osproc, json, strutils, sha1, unicode]
 
 proc acharRaiz(): string =
   for cand in [parentDir(parentDir(currentSourcePath())),
@@ -109,6 +109,19 @@ suite "montar_pacote_cego — Invariancia de Prefixo e Gate 0":
     check idx >= 0
     let evidResult = docBig[idx + delim.len .. ^1].strip(leading = false, trailing = true)
     check evidResult.len <= 4096
+    # Ciclo 23: o corte e explicito no pacote e no JSON (bytes
+    # cortados de total, limite), e o alias --evidencia-max vale
+    # tambem no montar_pacote_cego.
+    check jBig["evidencia_cortados"].getInt() > 0
+    check jBig["evidencia_max"].getInt() == 4096
+    check ("evidencia truncada: cortados " &
+           $jBig["evidencia_cortados"].getInt() & " de " &
+           $jBig["evidencia_bytes"].getInt() &
+           " bytes (limite 4096)") in evidResult
+    let rAlias = runMontar(["--pedido", pedidoRef, "--evidencia", evBig,
+      "--rodada", "2", "--evidencia-max", "100000", "--json-stats"])
+    check rAlias.code == 0
+    check parseJson(rAlias.outp)["evidencia_cortados"].getInt() == 0
 
   test "5. Controle negativo: cabecalho com Rodada N e timestamp na linha 1 destroi o prefixo comum":
     let pedText = readFile(pedidoRef)
@@ -198,8 +211,13 @@ suite "montar_pacote_cego — Invariancia de Prefixo e Gate 0":
     check idx >= 0
     let body = doc[idx + delim.len .. ^1].strip(leading = false, trailing = true)
     check body.len <= 256
-    # Garante que nao terminou em byte de continuacao UTF-8 antes do marcador
+    # Garante que o corte nao partiu caractere multi-byte: o trecho
+    # antes do marcador e UTF-8 valido inteiro (terminar em byte de
+    # continuacao e legitimo quando o caractere esta completo --
+    # o marcador mais longo do ciclo 23 mudou o alinhamento e o
+    # teste antigo, que proibia continuacao no fim, reprovava corte
+    # correto).
     let markerPos = body.find("\n... [evidencia truncada")
     check markerPos > 0
-    let lastByte = ord(body[markerPos - 1])
-    check (lastByte and 0xC0) != 0x80
+    check validateUtf8(body[0 ..< markerPos]) == -1
+    check validateUtf8(body) == -1

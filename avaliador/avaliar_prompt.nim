@@ -18,6 +18,15 @@ type
     cacheAviso*: string
     secoesSemConteudo*: seq[string]
     placeholdersNaoPreenchidos*: int
+    placeholdersLista*: seq[string]
+    # Penalidades fora dos 3 componentes (ciclo 20 rodada 2): a nota
+    # fecha a conta nota = estrutura + verificabilidade + antiVagueza
+    # - penalidadePlaceholders - penalidadeConflitos
+    # - penalidadeTamanho + ajusteLimite (clamp 0..100).
+    penalidadePlaceholders*: int
+    penalidadeConflitos*: int
+    penalidadeTamanho*: int
+    ajusteLimite*: int
     sinaisQualidade*: seq[string]
     metricasReconhecidas*: seq[string]
 
@@ -46,6 +55,40 @@ const TermosVagosFrases* = [
   "quando possível", "quando possivel", "máximo possível", "maximo possível",
   "user-friendly", "user friendly", "da melhor forma", "da melhor maneira"
 ]
+
+proc minusculas*(s: string): string =
+  ## Mesmo resultado de unicode.toLower, sem pagar busca binaria por
+  ## caractere: ASCII direto, U+00C0..U+00DE (acentos do pt-BR, exceto
+  ## U+00D7) por aritmetica, resto delega rune a rune p/ unicode e
+  ## UTF-8 invalido cai no unicode.toLower inteiro. Equivalencia
+  ## provada em testar_avaliador (BMP inteiro + invalidos). Perfil
+  ## ciclo 18: unicode.toLower era 56% do evaluateText (181 chamadas,
+  ## ~27 mil runes p/ pedido de 2,9 KB).
+  var temNaoAscii = false
+  for c in s:
+    if ord(c) >= 128:
+      temNaoAscii = true
+      break
+  if not temNaoAscii:
+    return s.toLowerAscii()
+  if validateUtf8(s) != -1:
+    return unicode.toLower(s)
+  result = newStringOfCap(s.len)
+  var i = 0
+  while i < s.len:
+    let b = ord(s[i])
+    if b < 128:
+      result.add(if b >= 65 and b <= 90: chr(b + 32) else: s[i])
+      inc i
+    elif b == 0xC3 and i + 1 < s.len and ord(s[i + 1]) >= 0x80 and
+         ord(s[i + 1]) <= 0x9E and ord(s[i + 1]) != 0x97:
+      result.add(s[i])
+      result.add(chr(ord(s[i + 1]) + 0x20))
+      i += 2
+    else:
+      let r = runeAt(s, i)
+      result.add(unicode.toLower(r))
+      i += runeLenAt(s, i)
 
 proc semAcento*(s: string): string =
   result = s.toLowerAscii()
@@ -224,14 +267,18 @@ proc hasExactWord(text, word: string): bool =
     start = idx + 1
 
 proc relevant(text: string): string =
+  # Reconhece os prefixos ignorados sem caixa, mas devolve a linha
+  # original: a lista de placeholders sai com a grafia do molde
+  # (<SO, hardware/runtime>, <N>), nao em minusculas.
   for line in text.splitLines:
-    let clean = strutils.strip(line, chars = {' ', '\t', '-', '*', '#'})
+    let lower = minusculas(line)
+    let clean = strutils.strip(lower, chars = {' ', '\t', '-', '*', '#'})
     if clean.startsWith("exemplo") or clean.startsWith("ignorar:") or
         clean.startsWith("descartado:") or clean.startsWith(">") or
         clean.startsWith("sugestao (nao e requisito)") or
         clean.startsWith("referencia a confirmar (nao e requisito)"): continue
-    let cut = line.find("exemplo descartado:")
-    result.add(if cut < 0: line else: line[0..<cut])
+    let cut = lower.find("exemplo descartado:")
+    result.add(if cut < 0 or cut > line.len: line else: line[0..<cut])
     result.add '\n'
 
 proc conflicts(text: string): seq[string] =
@@ -278,7 +325,7 @@ type Secao = tuple[nome, conteudo: string]
 
 proc palavrasSignificativas(texto: string): seq[string] =
   ## Palavras com 3+ letras (sem pontuacao nas bordas), em minusculas.
-  for bruto in strutils.splitWhitespace(unicode.toLower(texto)):
+  for bruto in strutils.splitWhitespace(minusculas(texto)):
     var w = bruto.strip(chars = {'#', '*', '`', '-', ':', ';', ',', '.', '(', ')',
                                  '[', ']', '"', '\'', '<', '>', '=', '/', '\\'})
     if w.len >= 3 and not w.allCharsInSet(Digits):
@@ -290,20 +337,73 @@ proc unicasSignificativas(texto: string): int =
     vistas.incl(w)
   result = vistas.len
 
-proc placeholdersNaoPreenchidos(texto: string): int =
-  ## Conta <...> de molde nao preenchido (com espaco, so letras), sem
-  ## confundir com comparador (<= 30 ms) nem argumento (<caminho>).
+proc listarPlaceholders*(texto: string): seq[string] =
+  ## FONTE UNICA dos placeholders <...> de molde nao preenchido:
+  ## avaliador (contagem, penalidade, secao sem conteudo), resumo do
+  ## melhorar (quantidade e lista) e check usam esta funcao -- antes
+  ## o melhorar listava 13 e o avaliador contava 9 no mesmo molde
+  ## (ciclo 20 rodada 2). Regra: <...> na mesma linha, comecando por
+  ## letra, so letras/digitos/acento e " , ; / - . ( ) :", e com
+  ## espaco (<requisito mais importante>, <o que nunca pode quebrar;
+  ## sem excecao...>), token curto em maiusculas (<N>) ou UMA palavra
+  ## minuscula (<valor>, <arquivo> solto: pendencia de molde, ciclo
+  ## 23). Nao contam: comparador (<= 30 ms), <...> literal, tag HTML
+  ## comum (<br>, <p>, <div>, <h1>... lista abaixo, caixa ignorada,
+  ## com ou sem "/" final) e <...> entre crases (`<arquivo>` e
+  ## exemplo de uso, nao pendencia -- a propria funcao pula crases,
+  ## alem de quem chama ja tirar aspas/codigo e linhas de referencia).
+  const tagsHtml = ["a", "abbr", "article", "aside", "audio", "b",
+    "blockquote", "body", "br", "button", "canvas", "code", "div",
+    "em", "figcaption", "figure", "footer", "form", "h1", "h2", "h3",
+    "h4", "h5", "h6", "head", "header", "hr", "html", "i", "img",
+    "input", "label", "li", "link", "main", "meta", "nav", "ol",
+    "option", "p", "path", "pre", "script", "section", "select",
+    "small", "source", "span", "strong", "style", "svg", "table",
+    "tbody", "td", "textarea", "th", "thead", "title", "tr", "ul",
+    "video"]
   var i = 0
+  var emCrases = false
   while i < texto.len:
-    if texto[i] == '<' and i + 1 < texto.len and texto[i + 1] != '=':
+    if texto[i] == '`':
+      emCrases = not emCrases
+    elif not emCrases and texto[i] == '<' and i + 1 < texto.len and
+         texto[i + 1] != '=':
       let fim = texto.find('>', i)
-      if fim > i:
-        let dentro = texto[i + 1 ..< fim]
-        if dentro.len >= 3 and ' ' in dentro and
-           dentro.allCharsInSet(Letters + {' ', ',', '/', '-'}):
-          inc result
+      let quebra = texto.find('\n', i)
+      if fim > i and (quebra < 0 or fim < quebra):
+        let dentro = texto[i + 1 ..< fim].strip()
+        var valido = dentro.len >= 1 and dentro != "..." and
+          (dentro[0] in Letters or ord(dentro[0]) >= 128)
+        var temLetra = false
+        if valido:
+          for c in dentro:
+            if c in Letters or ord(c) >= 128:
+              temLetra = true
+            elif c notin Digits and
+                 c notin {' ', ',', ';', '/', '-', '.', '(', ')', ':',
+                          '_'}:
+              valido = false
+              break
+        # Uma palavra so (minuscula ou nao): letras/digitos/-/_/acento,
+        # sem espaco -- <valor> conta; tag HTML nao.
+        var palavraUnica = valido and ' ' notin dentro
+        if palavraUnica:
+          for c in dentro:
+            if c notin Letters and c notin Digits and
+               c notin {'-', '_'} and ord(c) < 128:
+              palavraUnica = false
+              break
+        let tagHtml = dentro.strip(leading = false, trailing = true,
+                                   chars = {'/'}).toLowerAscii() in tagsHtml
+        if valido and temLetra and not tagHtml and
+           (' ' in dentro or dentro.len == 1 or palavraUnica or
+            dentro.allCharsInSet({'A'..'Z', '0'..'9'})):
+          result.add(texto[i .. fim])
         i = fim
     inc i
+
+proc placeholdersNaoPreenchidos(texto: string): int =
+  listarPlaceholders(texto).len
 
 proc parseSecoes(raw: string): seq[Secao] =
   ## Divide o prompt nas secoes do template pelo inicio da linha.
@@ -324,7 +424,7 @@ proc parseSecoes(raw: string): seq[Secao] =
   var atual = "visao"
   var conteudo = ""
   for linha in raw.splitLines():
-    let limpa = unicode.toLower(linha.strip().strip(
+    let limpa = minusculas(linha.strip().strip(
       leading = true, trailing = false, chars = {'#', '[', '*', ' '}))
     var achou = ""
     var resto = ""
@@ -374,18 +474,24 @@ proc metricasAncoradas(secoes: seq[Secao]): int =
   var seen = initHashSet[string]()
   for (nome, conteudo) in secoes:
     for linha in conteudo.splitLines():
-      let lower = unicode.toLower(linha)
+      let lower = minusculas(linha)
       if unicasSignificativas(linha) < 3 and not (containsAny(lower, ["<=", ">="]) and unicasSignificativas(linha) >= 1): continue
       if nome in ["alvo", "verificacao", "pronto"] or containsAny(lower, rotulos):
         result += countMetrics(lower, seen)
 
 proc analyze(raw: string, path = ""): AvaliacaoResult =
-  let lower = unicode.toLower(raw)
-  let lowerNoQuotes = unicode.toLower(stripQuotedAndCode(raw))
+  let lower = minusculas(raw)
+  let lowerNoQuotes = minusculas(stripQuotedAndCode(raw))
 
   let active = relevant(lowerNoQuotes)
-  let secoes = parseSecoes(active)
-  let placeholders = placeholdersNaoPreenchidos(active)
+  # Secoes e placeholders da grafia original (mesmo pre-processa-
+  # mento: sem aspas/codigo e sem linhas de referencia), p/ <N>
+  # contar igual na secao e no total; quem le secao baixa a caixa
+  # onde precisa (restricoes/alvo/fixo/verificacao).
+  let relevanteOriginal = relevant(stripQuotedAndCode(raw))
+  let secoes = parseSecoes(relevanteOriginal)
+  let placeholdersLista = listarPlaceholders(relevanteOriginal)
+  let placeholders = placeholdersLista.len
   var seen = initHashSet[string]()
   let distinctMetrics = countMetrics(active, seen)
   let metrics = metricasAncoradas(secoes)
@@ -404,7 +510,7 @@ proc analyze(raw: string, path = ""): AvaliacaoResult =
   if hasPrioridades: estrutura += 6
   else: secoesSemConteudo.add("PRIORIDADES")
 
-  let restricoesTxt = unicode.toLower(conteudoSecao(secoes, "restricoes"))
+  let restricoesTxt = minusculas(conteudoSecao(secoes, "restricoes"))
   let hasNegativo = containsAny(restricoesTxt, ["sem ", "nenhum", "nenhuma",
     "zero ", "não ", "nao ", "proibid", "nunca"])
   let hasP0Neg = secaoOk(secoes, "restricoes", 8) and hasNegativo
@@ -429,7 +535,7 @@ proc analyze(raw: string, path = ""): AvaliacaoResult =
   if not hasVerificacao: secoesSemConteudo.add("VERIFICACAO")
   if not hasPronto: secoesSemConteudo.add("PRONTO QUANDO")
 
-  let fixoTxt = unicode.toLower(conteudoSecao(secoes, "fixo"))
+  let fixoTxt = minusculas(conteudoSecao(secoes, "fixo"))
   let hasFixoVar = secaoOk(secoes, "fixo", 5) and
                    containsAny(fixoTxt, ["variável", "variavel"])
   if hasFixoVar: estrutura += 4
@@ -445,14 +551,14 @@ proc analyze(raw: string, path = ""): AvaliacaoResult =
   elif metrics >= 1:
     verif += 5
 
-  let prontoVerifTxt = unicode.toLower(
+  let prontoVerifTxt = minusculas(
     conteudoSecao(secoes, "pronto") & conteudoSecao(secoes, "verificacao"))
   let hasCriterioParada = (hasPronto or hasVerificacao) and
     containsAny(prontoVerifTxt, ["grave", "crític", "critic", "menor",
                                  "rodadas", "passarem"])
   if hasCriterioParada: verif += 10
 
-  let verificacaoTxt = unicode.toLower(conteudoSecao(secoes, "verificacao"))
+  let verificacaoTxt = minusculas(conteudoSecao(secoes, "verificacao"))
   let hasCaixaPreta = hasVerificacao and containsAny(verificacaoTxt, [
     "caixa-preta", "teste automatizado", "testes automatizados", "unittest",
     "exit code", "código de saída", "codigo de saida", "--input",
@@ -461,12 +567,16 @@ proc analyze(raw: string, path = ""): AvaliacaoResult =
   if hasCaixaPreta: verif += 10
 
   # 3. Anti-vagueza (25 pts): lista unica no topo do arquivo.
+  # Escaneia `active`, nao o texto cru: referencia citada
+  # ("# Referencia a confirmar...") nao penaliza nem infla a nota
+  # (uso real ciclo 15: trecho da Wikipedia com "rapido" derrubou
+  # o molde da bicicleta de 37 p/ 32).
   var foundVague = initOrderedSet[string]()
   for v in TermosVagosLista:
-    if hasExactWord(lowerNoQuotes, v):
+    if hasExactWord(active, v):
       foundVague.incl(v)
   for p in TermosVagosFrases:
-    if p in lowerNoQuotes:
+    if p in active:
       foundVague.incl(p)
 
   let penaltyPerTerm = if metrics < 2: 5 else: 2
@@ -480,15 +590,21 @@ proc analyze(raw: string, path = ""): AvaliacaoResult =
   if repetitivo:
     antiVag = max(0, antiVag - 10)
 
-  var total = estrutura + verif + antiVag - min(20, problems.len * 10)
-  if placeholders >= 3:
-    total -= 15
-  elif placeholders >= 1:
-    total -= 5
-  if raw.len > 12288:
-    total -= 5
-  if total > 100: total = 100
-  if total < 0: total = 0
+  # Penalidades nomeadas: sem elas a conta nao fechava na tela
+  # (molde do melhorar: 12+15+20=47, nota 32 = 47-15 de placeholder).
+  let penalidadeConflitos = min(20, problems.len * 10)
+  let penalidadePlaceholders =
+    if placeholders >= 3: 15 elif placeholders >= 1: 5 else: 0
+  let penalidadeTamanho = if raw.len > 12288: 5 else: 0
+  var total = estrutura + verif + antiVag - penalidadeConflitos -
+              penalidadePlaceholders - penalidadeTamanho
+  var ajusteLimite = 0
+  if total > 100:
+    ajusteLimite = 100 - total
+    total = 100
+  if total < 0:
+    ajusteLimite = -total
+    total = 0
 
   # Classificacao de defeitos
   var graves = problems
@@ -568,6 +684,11 @@ proc analyze(raw: string, path = ""): AvaliacaoResult =
     ancoradas: metrics,
     secoesSemConteudo: secoesSemConteudo,
     placeholdersNaoPreenchidos: placeholders,
+    placeholdersLista: placeholdersLista,
+    penalidadePlaceholders: penalidadePlaceholders,
+    penalidadeConflitos: penalidadeConflitos,
+    penalidadeTamanho: penalidadeTamanho,
+    ajusteLimite: ajusteLimite,
     termosVagos: foundVague.toSeq(),
     graves: graves,
     medios: medios,
@@ -584,6 +705,29 @@ proc evaluatePrompt*(path: string): AvaliacaoResult =
 proc evaluateText*(texto: string, origem = "<stdin>"): AvaliacaoResult =
   analyze(stripBom(texto), origem)
 
+proc resumoNota*(res: AvaliacaoResult): string =
+  ## Nota com a conta fechando na tela, fonte unica p/ check,
+  ## melhorar e avaliador: componentes - penalidades + ajuste =
+  ## nota. Penalidade zerada nao aparece (a soma ja fecha).
+  result = $res.nota & "/100 (Estrutura=" & $res.estrutura &
+    "/40, Verificabilidade=" & $res.verificabilidade &
+    "/35, Anti-vagueza=" & $res.antiVagueza & "/25"
+  var partes: seq[string] = @[]
+  if res.penalidadePlaceholders > 0:
+    partes.add("placeholders -" & $res.penalidadePlaceholders &
+               " (" & $res.placeholdersNaoPreenchidos & " nao preenchidos)")
+  if res.penalidadeConflitos > 0:
+    partes.add("conflitos -" & $res.penalidadeConflitos)
+  if res.penalidadeTamanho > 0:
+    partes.add("tamanho >12 KB -" & $res.penalidadeTamanho)
+  if partes.len > 0:
+    result.add(", penalidades: " & partes.join(", "))
+  if res.ajusteLimite != 0:
+    result.add(", ajuste limite 0-100 " &
+               (if res.ajusteLimite > 0: "+" else: "") &
+               $res.ajusteLimite)
+  result.add(")")
+
 proc report*(res: AvaliacaoResult): JsonNode =
   var sugestoes = newJArray()
   for t in res.termosVagos:
@@ -591,7 +735,9 @@ proc report*(res: AvaliacaoResult): JsonNode =
   %*{"arquivo":res.arquivo, "nota":res.nota, "estrutura":res.estrutura,
      "verificabilidade":res.verificabilidade, "anti_vagueza":res.antiVagueza,
      "metricas_count":res.metricasCount, "metricas_ancoradas":res.ancoradas,
-     "secoes_sem_conteudo":res.secoesSemConteudo, "placeholders_nao_preenchidos":res.placeholdersNaoPreenchidos, "termos_vagos":res.termosVagos,
+     "secoes_sem_conteudo":res.secoesSemConteudo, "placeholders_nao_preenchidos":res.placeholdersNaoPreenchidos, "placeholders_lista":res.placeholdersLista,
+     "penalidade_placeholders":res.penalidadePlaceholders, "penalidade_conflitos":res.penalidadeConflitos,
+     "penalidade_tamanho":res.penalidadeTamanho, "ajuste_limite":res.ajusteLimite, "termos_vagos":res.termosVagos,
      "graves":res.graves, "medios":res.medios, "menores":res.menores,
      "cache_higiene_ok":res.cacheHigieneOk, "cache_aviso":res.cacheAviso,
      "sinais_qualidade":res.sinaisQualidade, "metricas_reconhecidas":res.metricasReconhecidas,
@@ -601,11 +747,11 @@ proc refine*(raw: string): JsonNode =
   if strutils.strip(raw).len == 0 or validateUtf8(raw) != -1:
     raise newException(ValueError, "Informe um pedido em UTF-8.")
   let before = analyze(raw)
-  let issues = conflicts(relevant(unicode.toLower(stripQuotedAndCode(raw))))
+  let issues = conflicts(relevant(minusculas(stripQuotedAndCode(raw))))
   let header = "[VISÃO] Pedido original\n"
   var draft = raw
   if not raw.startsWith(header) and issues.len == 0 and before.nota < 100:
-    let existentes = parseSecoes(relevant(unicode.toLower(stripQuotedAndCode(raw))))
+    let existentes = parseSecoes(relevant(minusculas(stripQuotedAndCode(raw))))
     proc temSecao(nome: string): bool =
       for (n, c) in existentes:
         if n == nome and unicasSignificativas(c) >= 3: return true
@@ -692,9 +838,7 @@ when isMainModule:
     echo report(res)
   else:
     echo "Arquivo: ", res.arquivo
-    echo "Nota: ", res.nota, "/100 (Estrutura=", res.estrutura,
-         "/40, Verificabilidade=", res.verificabilidade,
-         "/35, Anti-vagueza=", res.antiVagueza, "/25)"
+    echo "Nota: ", resumoNota(res)
     echo "Metricas numericas: ", res.metricasCount,
          " | Termos vagos: ", (if res.termosVagos.len == 0: "nenhum" else: res.termosVagos.join(", "))
     if res.nota < 80 and res.sinaisQualidade.len >= 3:

@@ -4,7 +4,8 @@
 ## nao vai no repo; e baixado na primeira execucao e guardado em cache
 ## local, como o proprio tiktoken faz:
 ##   $CORRETOR_CEGO_CACHE_DIR/o200k_base.tiktoken, ou
-##   ~/.cache/corretor-cego/o200k_base.tiktoken
+##   ~/.cache/corretor-cego/o200k_base.tiktoken (Windows:
+##   %LOCALAPPDATA%\corretor-cego\o200k_base.tiktoken)
 ## Download via curl/wget do sistema (o httpclient com -d:ssl depende de
 ## libssl e nao atravessa proxy HTTP; curl.exe existe no Windows 10+).
 ## Para uso offline, aponte CORRETOR_CEGO_O200K para um arquivo ja baixado.
@@ -17,6 +18,7 @@
 ## tiktoken nos testes de equivalencia.
 
 import std/[os, osproc, strutils, tables, base64, unicode]
+import ambiente  # base do cache por sistema (LOCALAPPDATA no Windows)
 
 const VocabUrl = "https://openaipublic.azureedge.net/encodings/o200k_base.tiktoken"
 
@@ -26,19 +28,28 @@ type Bpe* = object
 proc cachePath(): string =
   let direto = getEnv("CORRETOR_CEGO_O200K")
   if direto.len > 0: return direto
-  var dir = getEnv("CORRETOR_CEGO_CACHE_DIR")
-  if dir.len == 0:
-    dir = getHomeDir() / ".cache" / "corretor-cego"
-  dir / "o200k_base.tiktoken"
+  dirCacheBase() / "o200k_base.tiktoken"
 
 proc baixar(destino: string) =
   createDir(parentDir(destino))
-  let tmp = destino & ".tmp"
+  let tmp = destino & ".tmp-" & $getCurrentProcessId()
   for cmd in ["curl -fsSL -o " & quoteShell(tmp) & " " & quoteShell(VocabUrl),
               "wget -q -O " & quoteShell(tmp) & " " & quoteShell(VocabUrl)]:
-    let (_, code) = execCmdEx(cmd)
+    # No Windows, programa ausente levanta OSError em vez de
+    # devolver codigo: tratar como tentativa falhada e seguir
+    # para o proximo (mesmo padrao da pesquisa).
+    var code = -1
+    try:
+      (_, code) = execCmdEx(cmd)
+    except OSError:
+      code = -1
     if code == 0 and fileExists(tmp) and getFileSize(tmp) > 1_000_000:
-      moveFile(tmp, destino)
+      try:
+        moveFile(tmp, destino)
+      except OSError:
+        # Windows nao renomeia por cima de arquivo existente.
+        if fileExists(destino): removeFile(destino)
+        moveFile(tmp, destino)
       return
   raise newException(IOError,
     "Nao foi possivel baixar o vocabulario o200k_base de " & VocabUrl &
