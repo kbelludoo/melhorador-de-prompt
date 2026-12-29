@@ -130,8 +130,13 @@ proc buscarFontesAssunto*(consulta: string, profundo: bool,
     return (@[], "Aviso: pesquisa nao respondeu (" & e.msg &
       "); seguindo sem fontes")
   if result.fontes.len == 0:
+    # Uso real ciclo 31: "bolo cenoura" na rapida nao acha fonte,
+    # mas a profunda traz a Wikipedia pt -- o aviso tem que apontar
+    # o nivel que resolve, nao so o mercado.
     result.aviso = "Aviso: nenhuma fonte do assunto para: " & consulta &
-      " (tente --pesquisa \"<consulta>\" ou --mercado pt-BR)"
+      (if profundo: " (tente --pesquisa \"<consulta>\" ou --mercado pt-BR)"
+       else: " (tente --nivel profunda, que le Wikipedia/Wikidata, " &
+             "ou --mercado pt-BR)")
 
 proc melhorarPedido*(pedido: string, profundo = false,
                      mercado = "en-US", maximo = "5",

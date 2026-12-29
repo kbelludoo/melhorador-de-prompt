@@ -282,6 +282,13 @@ suite "corretor-cego CLI":
       {"titulo": "Indonesia PDP Law",
        "url": "https://exemplo.invalid/pdp",
        "trecho": "Personal Data Protection Law"}])
+    # Mesma consulta no nivel profunda (cache separado por nivel).
+    let chaveProf = $secureHash("assunto sem fonte|profunda|en-US|5")
+    writeFile(cacheDir / "fontes" / (chaveProf & ".json"),
+      $(%*{"gravado_em": epochTime(), "fontes": [
+        {"titulo": "Indonesia PDP Law",
+         "url": "https://exemplo.invalid/pdp",
+         "trecho": "Personal Data Protection Law"}]}))
     putEnv("CORRETOR_CEGO_CACHE_DIR", cacheDir)
     defer: delEnv("CORRETOR_CEGO_CACHE_DIR")
 
@@ -322,6 +329,14 @@ suite "corretor-cego CLI":
                         "assunto sem fonte"])
     check semFonte.code == 0
     check "Aviso: nenhuma fonte do assunto" in semFonte.outp
+    # Ciclo 31: na rapida o aviso aponta o nivel que resolve
+    # (profunda le Wikipedia pt); ja na profunda, nao repete a dica.
+    check "--nivel profunda" in semFonte.outp
+    let semFonteProf = run(["check", aprovado, "--pesquisa",
+                            "assunto sem fonte", "--nivel", "profunda"])
+    check semFonteProf.code == 0
+    check "Aviso: nenhuma fonte do assunto" in semFonteProf.outp
+    check "--nivel profunda" notin semFonteProf.outp
     let semFonteJ = parseJson(run(["check", aprovado, "--json",
       "--pesquisa", "assunto sem fonte"]).outp)
     check semFonteJ["nota"].getInt() == 100

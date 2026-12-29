@@ -265,8 +265,9 @@ proc cmdPrompt(o: Opcoes): int =
     let consulta = if o.opt("pesquisa").len > 0: o.opt("pesquisa")
                    else: limparConsulta(pedido)
     escreverErro("Consulta de pesquisa: " & consulta)
+    var profundoPrompt = false
     try:
-      discard validarOpcoesPesquisa(o)
+      profundoPrompt = validarOpcoesPesquisa(o).profundo
     except ValueError as e:
       escreverErro("Erro: " & e.msg)
       return 1
@@ -285,7 +286,9 @@ proc cmdPrompt(o: Opcoes): int =
           # aviso: melhor que fato errado ou perder o pedido.
           escreverErro("Aviso: nenhuma fonte do assunto para: " &
             consulta & " (molde gerado sem referencias; tente " &
-            "--pesquisa \"<consulta>\" ou --mercado pt-BR)")
+            (if profundoPrompt: "--pesquisa \"<consulta>\" ou --mercado pt-BR)"
+             else: "--nivel profunda, que le Wikipedia/Wikidata, " &
+                   "ou --mercado pt-BR)"))
         else:
           texto = comFontesReferencia(texto, consulta, fontes)
       except ValueError as e:
