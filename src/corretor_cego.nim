@@ -165,7 +165,8 @@ proc cmdPrompt(o: Opcoes): int =
   let querPesquisa = "pesquisa" in o.flags or o.opt("pesquisa").len > 0
   if querPesquisa:
     let consulta = if o.opt("pesquisa").len > 0: o.opt("pesquisa")
-                   else: pedido
+                   else: limparConsulta(pedido)
+    stderr.writeLine("Consulta de pesquisa: " & consulta)
     try:
       let fontes = fontesDasOpcoes(o, consulta)
       if fontes.len == 0:
