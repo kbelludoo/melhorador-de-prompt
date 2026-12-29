@@ -26,6 +26,18 @@ suite "pesquisa (parser e formatacao, sem rede)":
     check fontes[1].titulo == "Releases & Downloads"
     check fontes[1].trecho == "Versão atual disponível para download."
 
+  test "limparConsulta tira imperativo e stopword, mantem assunto":
+    check limparConsulta("faca um Uno 94") == "Uno 94"
+    check limparConsulta("Faça um Uno 94") == "Uno 94"
+    check limparConsulta("crie um programa de vendas") == "programa vendas"
+    check limparConsulta("quero montar uma planilha para o estoque") ==
+          "planilha estoque"
+    check limparConsulta("make a Nim web server") == "Nim web server"
+    check limparConsulta("Uno 94") == "Uno 94"
+    check limparConsulta("faca um") == "faca um"
+    check "corretor-cego" in UserAgent
+    check "github.com/kbelludoo/melhorador-de-prompt" in UserAgent
+
   test "parseRss respeita maximo e RSS vazio":
     check parseRss(RssFixture, 1).len == 1
     check parseRss("<rss></rss>").len == 0

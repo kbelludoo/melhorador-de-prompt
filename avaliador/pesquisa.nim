@@ -18,6 +18,37 @@ type
     url*: string
     trecho*: string
 
+const UserAgent* = "corretor-cego/0.3.0 " &
+  "(https://github.com/kbelludoo/melhorador-de-prompt)"
+  ## Identificavel: a Wikipedia bloqueia (403) agente generico/falso.
+
+proc semAcento(s: string): string =
+  result = s.toLower()
+  for (de, para) in [("á", "a"), ("à", "a"), ("â", "a"), ("ã", "a"),
+                     ("é", "e"), ("ê", "e"), ("í", "i"), ("ó", "o"),
+                     ("ô", "o"), ("õ", "o"), ("ú", "u"), ("ç", "c")]:
+    result = result.replace(de, para)
+
+proc limparConsulta*(pedido: string): string =
+  ## Pedido curto vira consulta do assunto: tira verbo imperativo e
+  ## stopword pt/en ("faca um Uno 94" -> "Uno 94"). Pesquisar a frase
+  ## inteira traz lixo (Facebook, FACA). Vazio -> pedido original.
+  const fora = ["faca", "crie", "criar", "monte", "montar", "construa",
+    "construir", "implemente", "implementar", "quero", "preciso",
+    "gostaria", "desenvolva", "desenvolver", "gere", "gerar", "escreva",
+    "make", "create", "build", "implement", "write", "generate",
+    "please", "por", "favor", "um", "uma", "uns", "umas", "o", "a",
+    "os", "as", "de", "do", "da", "dos", "das", "para", "pra", "com",
+    "em", "no", "na", "nos", "nas", "ao", "aos", "e", "que", "me",
+    "the", "an", "of", "for", "to", "with", "in", "on", "and"]
+  var termos: seq[string] = @[]
+  for palavra in strutils.splitWhitespace(pedido):
+    let limpa = palavra.strip(chars = {'.', ',', ';', ':', '!', '?',
+                                       '"', '\'', '(', ')'})
+    if limpa.len > 0 and semAcento(limpa) notin fora:
+      termos.add(limpa)
+  if termos.len == 0: pedido.strip() else: termos.join(" ")
+
 proc desescaparXml(s: string): string =
   ## Entidades XML/HTML comuns + numericas decimais/hexadecimais.
   result = newStringOfCap(s.len)
@@ -96,10 +127,10 @@ proc baixar(url: string): string =
   let tmp = getTempDir() / ("corretor-cego-pesquisa-" & $getCurrentProcessId() & ".xml")
   defer:
     if fileExists(tmp): removeFile(tmp)
-  for cmd in ["curl -fsSL --max-time 30 -A " &
-                quoteShell("Mozilla/5.0 (corretor-cego)") &
+  for cmd in ["curl -fsL -s --max-time 30 -A " & quoteShell(UserAgent) &
                 " -o " & quoteShell(tmp) & " " & quoteShell(url),
-              "wget -q --timeout=30 -O " & quoteShell(tmp) & " " & quoteShell(url)]:
+              "wget -q --timeout=30 --user-agent=" & quoteShell(UserAgent) &
+                " -O " & quoteShell(tmp) & " " & quoteShell(url)]:
     if execCmd(cmd) == 0 and fileExists(tmp) and getFileSize(tmp) > 0:
       return readFile(tmp)
   raise newException(IOError,
@@ -234,25 +265,23 @@ proc aprofundar*(fontes: var seq[Fonte], consulta: string, maxPaginas = 3) =
                  frases.join(" ")
 
 
-proc fonteWikipedia*(consulta: string): seq[Fonte] =
-  ## Segunda fonte sem chave: Wikipedia (opensearch + extrato + infobox
-  ## de versao estavel quando existir). Vazia se nada casar.
+proc wikiUma(lang: string, termos: seq[string]): seq[Fonte] =
   try:
-    # Opensearch casa titulo: remove palavras de intencao da consulta.
-    var termos: seq[string] = @[]
-    for palavra in strutils.splitWhitespace(consulta):
-      if palavra.toLowerAscii() notin ["latest", "version", "release",
-          "patch", "notes", "final", "score", "host", "cities", "stable"]:
-        termos.add(palavra)
-    let busca = baixar("https://en.wikipedia.org/w/api.php?action=opensearch" &
-                       "&limit=1&format=json&search=" &
+    # Busca de texto completo, nao opensearch de titulo: "Uno 94" em
+    # pt acha Fiat Uno; opensearch achava desambiguacao/jogo de cartas.
+    let busca = baixar("https://" & lang &
+                       ".wikipedia.org/w/api.php?action=query&list=search" &
+                       "&srlimit=1&format=json&srsearch=" &
                        encodeUrl(termos.join(" ")))
-    let j = parseJson(busca)
-    if j.len < 4 or j[1].len == 0: return @[]
-    let titulo = j[1][0].getStr()
-    let url = j[3][0].getStr()
+    let achados = parseJson(busca){"query"}{"search"}
+    if achados == nil or achados.kind != JArray or achados.len == 0:
+      return @[]
+    let titulo = achados[0]{"title"}.getStr()
+    if titulo.len == 0: return @[]
+    let url = "https://" & lang & ".wikipedia.org/wiki/" &
+              encodeUrl(titulo.replace(" ", "_"))
     let extratoJson = baixar(
-      "https://en.wikipedia.org/w/api.php?action=query&prop=extracts" &
+      "https://" & lang & ".wikipedia.org/w/api.php?action=query&prop=extracts" &
       "&explaintext=1&exintro=1&format=json&titles=" & encodeUrl(titulo))
     var trecho = ""
     for _, pagina in parseJson(extratoJson)["query"]["pages"]:
@@ -261,7 +290,7 @@ proc fonteWikipedia*(consulta: string): seq[Fonte] =
     # Versao estavel via Wikidata P348 (a mais recente por data P577).
     try:
       let props = baixar(
-        "https://en.wikipedia.org/w/api.php?action=query&prop=pageprops" &
+        "https://" & lang & ".wikipedia.org/w/api.php?action=query&prop=pageprops" &
         "&format=json&titles=" & encodeUrl(titulo))
       var entidade = ""
       for _, pagina in parseJson(props)["query"]["pages"]:
@@ -293,10 +322,27 @@ proc fonteWikipedia*(consulta: string): seq[Fonte] =
     except CatchableError:
       discard
     if trecho.len > 0:
-      result = @[Fonte(titulo: titulo & " (Wikipedia)", url: url,
-                       trecho: trecho)]
+      result = @[Fonte(titulo: titulo & " (Wikipedia " & lang & ")",
+                       url: url, trecho: trecho)]
   except CatchableError:
     result = @[]
+
+proc fonteWikipedia*(consulta: string): seq[Fonte] =
+  ## Wikipedia pt + en (opensearch + extrato + versao estavel Wikidata).
+  ## Pt primeiro e sem ano de 2 digitos: "Uno 94" em en e jogo de
+  ## cartas; em pt, "Uno" e o carro. Vazia se nada casar.
+  var termos: seq[string] = @[]
+  for palavra in strutils.splitWhitespace(limparConsulta(consulta)):
+    if palavra.toLowerAscii() notin ["latest", "version", "release",
+        "patch", "notes", "final", "score", "host", "cities", "stable"]:
+      termos.add(palavra)
+  var semAno: seq[string] = @[]
+  for t in termos:
+    if not (t.len == 2 and t.allCharsInSet(Digits)): semAno.add(t)
+  result = wikiUma("pt", if semAno.len > 0: semAno else: termos)
+  # En so se pt nao achou: "Uno 94" em en vira Green Day (album 1994).
+  if result.len == 0:
+    result = wikiUma("en", termos)
 
 # --- Cache de fontes por consulta+nivel+mercado (TTL 6h) ---
 # Bundle repetido nao deve buscar na rede nem mudar a audit_key a cada

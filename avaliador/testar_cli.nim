@@ -232,8 +232,8 @@ suite "corretor-cego CLI":
     check "https://exemplo.invalid/uno94" in r.outp
     check "Dicas: termos vagos" in r.outp
     check "P99" in r.outp
-    # Sem valor: a consulta e o proprio pedido curto.
-    semearCache("faca um Uno 94")
+    # Sem valor: consulta limpa do pedido ("faca um Uno 94" -> "Uno 94").
+    semearCache("Uno 94")
     let r2 = run(["prompt", "faca um Uno 94", "--pesquisa"])
     check r2.code == 0
     check "REFERENCIAS PESQUISADAS" in r2.outp
