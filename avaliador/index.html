@@ -10,16 +10,19 @@ article{border:1px solid #d3dbd3;background:white;padding:22px;border-radius:18p
 label{font-weight:700}textarea{width:100%;height:310px;resize:vertical;font:15px/1.6 ui-monospace,monospace;color:inherit;border:0;border-block:1px solid #dde4dc;margin:16px 0;padding:14px 0}
 button{font:600 15px system-ui;border:0;border-radius:9px;background:#126458;color:white;padding:12px 20px;cursor:pointer}
 button:disabled{opacity:.45;cursor:default}output{display:block;white-space:pre-wrap;overflow-wrap:anywhere;background:#e1ece3;padding:18px;border-radius:14px;margin-top:18px}
-b{color:#126458}#sample{background:none;color:#126458;padding:6px}
+b{color:#126458}#sample,#sample-short{background:none;color:#126458;padding:6px}
+.controls{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin:0 0 14px;font-size:14px;color:#47635b}
+.controls label{font-weight:400}select{font:14px system-ui;padding:6px;border:1px solid #d3dbd3;border-radius:7px;background:white;color:inherit}
 </style>
 <main>
-<header><small>● PROCESSAMENTO LOCAL</small><button id="sample">Carregar exemplo</button></header>
+<header><small>● LOCAL · PESQUISA OPCIONAL NA INTERNET</small><span><button id="sample-short">Exemplo curto</button><button id="sample">Carregar exemplo</button></span></header>
 <h1>Melhorador de Prompt</h1>
-<p>Compare a estrutura do pedido e confira os requisitos antes de copiar.</p>
+<p>Refinar e otimizar ficam nesta máquina. <b>Melhorar pedido curto</b> gera o molde e, se a pesquisa estiver ligada, procura o assunto na internet (Bing/Wikipedia, com cache de 6 h) e cita o fato no ESCOPO como referência a confirmar.</p>
 <section>
 <article><header><label for="input">Pedido original</label><b id="before"></b></header>
-<textarea id="input" placeholder="Descreva a tarefa, os limites e o resultado esperado…" spellcheck="false"></textarea>
-<footer><span id="size">0 bytes</span><button id="save" disabled>Otimizar tokens</button><button id="run">Refinar pedido →</button></footer></article>
+<textarea id="input" placeholder="Pedido curto (ex.: faça um Uno 94 rápido) ou texto para refinar…" spellcheck="false"></textarea>
+<div class="controls"><label>Nível da pesquisa <select id="level"><option value="rapida">rápida</option><option value="profunda">profunda</option></select></label><label><input type="checkbox" id="search" checked> pesquisar o assunto</label></div>
+<footer><span id="size">0 bytes</span><button id="save" disabled>Otimizar tokens</button><button id="improve" disabled>Melhorar pedido curto</button><button id="run">Refinar pedido →</button></footer></article>
 <article><header><label for="result">Versão revisada</label><b id="after"></b></header>
 <textarea readonly id="result" placeholder="A versão revisada aparecerá aqui."></textarea>
 <footer><span id="change"></span><button id="copy" disabled>Copiar</button></footer></article>
@@ -28,33 +31,52 @@ b{color:#126458}#sample{background:none;color:#126458;padding:6px}
 </main>
 <script>
 const el=id=>document.getElementById(id)
-const input=el('input'), result=el('result'), run=el('run'), copy=el('copy'), info=el('status')
+const input=el('input'), result=el('result'), run=el('run'), copy=el('copy'), info=el('status'), improve=el('improve')
 let version=0
 input.oninput=()=>{
  version++
  const n=new TextEncoder().encode(input.value).length
  el('size').textContent=n+' bytes'
  run.disabled=!input.value.trim()||n>65536
- el('save').disabled=run.disabled
+ el('save').disabled=improve.disabled=run.disabled
  copy.disabled=true
  copy.textContent='Copiar'
  result.value=el('before').textContent=el('after').textContent=el('change').textContent=''
  info.textContent=n>65536?'Limite de 65.536 bytes excedido.':'Confira as pendências após refinar.'
 }
 el('sample').onclick=()=>{input.value='Por favor, quero que você crie uma API rápida para consultar pedidos.\nLatência <= 100 ms\nNão usar serviços externos.';input.oninput()}
+el('sample-short').onclick=()=>{input.value='faça um Uno 94 rápido';input.oninput()}
 el('save').onclick=()=>processPrompt('/otimizar')
 run.onclick=()=>processPrompt('/refinar')
+improve.onclick=()=>processPrompt('/melhorar?nivel='+el('level').value+'&pesquisa='+(el('search').checked?'1':'0'))
 async function processPrompt(route){
  const current=version
- run.disabled=el('save').disabled=copy.disabled=true
+ const improving=route.startsWith('/melhorar')
+ run.disabled=el('save').disabled=improve.disabled=copy.disabled=true
  result.value=el('before').textContent=el('after').textContent=el('change').textContent=''
- info.textContent='Analisando…'
+ info.textContent=improving&&el('search').checked?'Gerando o molde e pesquisando o assunto (teto de 45 s; com cache é rápido)…':'Analisando…'
  copy.textContent='Copiar'
  try{
   const r=await fetch(route,{method:'POST',headers:{'X-Prompt':'1'},body:input.value})
   const d=await r.json()
   if(current!==version)return
   if(!r.ok)throw Error(d.erro)
+  if(improving){
+   result.value=d.molde
+   el('after').textContent=d.nota+'/100'
+   el('change').textContent=d.placeholders_nao_preenchidos+' placeholders p/ preencher'
+   const lines=['Consulta de pesquisa: '+d.consulta_pesquisa]
+   if(d.aviso_pesquisa)lines.push(d.aviso_pesquisa)
+   d.fontes.forEach((f,i)=>lines.push('['+(i+1)+'] '+f.titulo+'\n    '+f.url))
+   if(d.fontes.length)lines.push('Fato citado no ESCOPO é referência a confirmar, não requisito.')
+   d.dicas.forEach(x=>lines.push("Dica: '"+x.termo+"' -> "+x.metrica_sugerida))
+   lines.push('Nota do molde ainda sem preencher: '+d.resumo_nota)
+   lines.push('Falta preencher: '+d.placeholders_nao_preenchidos+' placeholder(s) <...> nas seções: '+d.secoes_sem_conteudo.join(', '))
+   d.placeholders_lista.forEach(x=>lines.push('  - '+x))
+   info.textContent=lines.join('\n')
+   copy.disabled=false
+   return
+  }
   result.value=d.refinado
   el('before').textContent=d.antes.nota+'/100'
   el('after').textContent=d.depois.nota+'/100'
@@ -62,8 +84,8 @@ async function processPrompt(route){
   info.textContent=['Métricas distintas: '+d.antes.metricas_count,...d.pendencias,...new Set([...d.depois.graves,...d.depois.medios,...d.depois.menores])].join('\n')
   copy.disabled=d.conflitos.length>0
   if(d.tokens)info.textContent=d.tokens.encoding+' · '+d.tokens.antes+' → '+d.tokens.depois+' tokens · '+d.tokens.economia+' poupados ('+d.regra+')\n'+info.textContent
- }catch(e){if(current===version)info.textContent='Falha ao refinar. '+e.message}
- finally{if(current===version)run.disabled=el('save').disabled=false}
+ }catch(e){if(current===version)info.textContent='Falha no processamento local. '+e.message}
+ finally{if(current===version)run.disabled=el('save').disabled=improve.disabled=false}
 }
 copy.onclick=async()=>{try{await navigator.clipboard.writeText(result.value);copy.textContent='Copiado'}catch{result.select();info.textContent='Use Ctrl+C para copiar.'}}
 run.disabled=true

@@ -1,0 +1,182 @@
+## Nucleo do `melhorar` (pedido curto -> molde + pesquisa + dicas +
+## nota), fonte unica da CLI (src/corretor_cego.nim) e da web local
+## (avaliador/web.nim, rota POST /melhorar). Antes o molde e as
+## dicas viviam so na CLI; a web so refinava texto colado.
+##
+## Nada e inventado: fato pesquisado e referencia a confirmar
+## (prefixo ignorado pelo avaliador), metrica e sugestao e
+## placeholder continua pergunta. Sem rede/sem fonte do assunto:
+## molde com aviso, sem erro. Parametro invalido (timeout fora de
+## 1..120, --max nao numerico quando ha assunto): ValueError.
+
+import std/[strutils, json, unicode]
+import avaliar_prompt, pesquisa
+
+type
+  DicaMetrica* = tuple[termo, sugestao: string]
+  ResultadoMelhorar* = object
+    pedido*: string
+    consulta*: string
+    molde*: string
+    fontes*: seq[Fonte]
+    aviso*: string        ## "" quando houve fonte do assunto
+    dicas*: seq[DicaMetrica]
+    avaliacao*: AvaliacaoResult
+
+proc templateRefinado*(pedido: string): string =
+  ## Molde do pedido curto (mesmo texto que a CLI sempre gerou).
+  result = "[VISAO] " & pedido & "\n" & """
+
+PRIORIDADES (nesta ordem, quando entrarem em conflito)
+1. <requisito mais importante>
+2. <segundo requisito>
+3. <desempenho / robustez>
+4. <tamanho / ergonomia>
+
+RESTRICOES (P0 - contratos inegociaveis)
+- <o que nunca pode quebrar; sem excecao nao tratada, sem dependencia externa>
+- <formato exato da entrega; nao alterar codigo fora do escopo>
+
+ALVO (P1 - maquina e metricas numericas)
+- Ambiente/maquina-alvo: <SO, hardware/runtime>
+- Orcamento: media <= X ms | P99 <= Y ms | max <= Z ms | memoria <= M | tamanho <= S
+
+ESCOPO / CENA
+- <itens concretos, observaveis e testaveis do produto>
+
+INTERFACES / CONTROLES
+- <entradas, comandos, endpoints, teclas ou argumentos e seus efeitos>
+
+VERIFICACAO
+- Caixa-preta: <testes automatizados que exercitam cada entrada e conferem saida/efeito, com codigo de saida esperado>
+- Critico cego: subagente/revisor NOVO a cada rodada vendo SO evidencias e referencias.
+- Desempenho: medicao informando media, P99, maximo e tamanho final.
+
+PRONTO QUANDO
+- Todas as verificacoes passarem, 0 defeitos graves e nada acima de menor.
+- Limite maximo de rodadas: <N> (se atingir o limite, parar e avisar que nao esta pronta).
+
+ENTREGAS
+- <artefatos finais, tamanho e relatorio com media, P99, maximo, custo, tempo, rodadas, limites conhecidos e o que foi descartado>
+
+AMBIENTE
+- <ferramentas locais disponiveis>; guardar scripts, logs e pacotes em trabalho/.
+
+FIXO x VARIAVEL (para reaproveitar o pedido como molde)
+- Fixo: estrutura, prioridades, metodo de verificacao cega e criterio de parada.
+- Variavel: objeto/produto, referencias, maquina-alvo e metas numericas.
+"""
+
+proc dicasTermosVagos*(pedido: string): seq[DicaMetrica] =
+  ## Uma dica de metrica por termo vago do pedido (lista unica do
+  ## avaliador). Sugestao, nao requisito.
+  for t in evaluateText(pedido).termosVagos:
+    result.add((termo: t, sugestao: sugestaoMetrica(t)))
+
+proc formatarDicas*(dicas: seq[DicaMetrica]): string =
+  ## Secao de dicas separada do molde, formato da CLI. Vazia sem
+  ## termo vago.
+  if dicas.len == 0: return ""
+  result = "\n# Dicas: termos vagos detectados no pedido\n"
+  result.add("# Troque cada termo por uma metrica no ALVO (P1):\n")
+  for (termo, sugestao) in dicas:
+    result.add("# - '" & termo & "' -> " & sugestao & "\n")
+
+proc consultaDoPedidoCurto*(pedido: string): string =
+  ## Assunto pesquisavel do pedido curto: sem verbo nem adjetivo
+  ## vago ("faca um Uno 94 rapido" pesquisa "Uno 94"; "rapido"
+  ## vira dica de metrica, nao busca).
+  result = consultaDoPedido(pedido)
+  if result.len == 0: result = limparConsulta(pedido)
+
+proc buscarFontesAssunto*(consulta: string, profundo: bool,
+                          mercado, maximo: string, usarCache: bool,
+                          timeoutSeg: float):
+    tuple[fontes: seq[Fonte], aviso: string] =
+  ## Fontes relevantes do assunto (limpeza + cobertura) p/
+  ## melhorar/check/refine. Sem fonte ou sem rede: aviso claro e
+  ## lista vazia -- quem chama mantem molde/nota/exit normais.
+  ## Timeout fora de 1..120 e --max nao numerico (com assunto p/
+  ## buscar): ValueError, erro claro de quem chama. Cache TTL 6h
+  ## e teto total de espera sao os de obterFontes (pesquisa.nim).
+  if timeoutSeg < 1.0 or timeoutSeg > MaxTimeoutPesquisaSegundos.float:
+    raise newException(ValueError,
+      "--timeout-pesquisa deve ficar entre 1 e " &
+      $MaxTimeoutPesquisaSegundos & " segundos (padrao " &
+      $TetoPesquisaSegundos & ")")
+  if not temAssuntoConsulta(consulta):
+    return (@[], "Aviso: consulta de pesquisa sem assunto (vazia " &
+      "ou so stopwords): '" & consulta.strip() &
+      "'; seguindo sem fontes (use --pesquisa \"<assunto>\")")
+  var maximoN: int
+  try:
+    maximoN = parseInt(maximo)
+  except ValueError:
+    raise newException(ValueError,
+      "--max deve ser um numero inteiro; recebido: '" & maximo & "'")
+  try:
+    result.fontes = filtrarFontesCobertura(
+      obterFontes(consulta, maximoN, mercado, profundo,
+                  usarCache = usarCache, timeoutSeg = timeoutSeg),
+      consulta)
+  except ValueError:
+    raise
+  except CatchableError as e:
+    return (@[], "Aviso: pesquisa nao respondeu (" & e.msg &
+      "); seguindo sem fontes")
+  if result.fontes.len == 0:
+    result.aviso = "Aviso: nenhuma fonte do assunto para: " & consulta &
+      " (tente --pesquisa \"<consulta>\" ou --mercado pt-BR)"
+
+proc melhorarPedido*(pedido: string, profundo = false,
+                     mercado = "en-US", maximo = "5",
+                     usarCache = true,
+                     timeoutSeg = TetoPesquisaSegundos.float,
+                     pesquisar = true): ResultadoMelhorar =
+  ## Um passo so p/ pedido curto: molde + pesquisa do assunto
+  ## (fatos citados no ESCOPO como referencia) + dicas de metrica
+  ## dos termos vagos + nota do molde e o que falta preencher.
+  ## `pesquisar=false` (parametro de teste da web) entrega o molde
+  ## sem tocar cache nem rede, com aviso. Pedido vazio ou fora de
+  ## UTF-8: ValueError.
+  if pedido.strip().len == 0 or validateUtf8(pedido) != -1:
+    raise newException(ValueError, "Informe um pedido curto em UTF-8.")
+  result.pedido = pedido
+  result.consulta = consultaDoPedidoCurto(pedido)
+  if pesquisar:
+    (result.fontes, result.aviso) = buscarFontesAssunto(
+      result.consulta, profundo, mercado, maximo, usarCache,
+      timeoutSeg)
+  else:
+    result.aviso = "Aviso: pesquisa desligada neste pedido; " &
+      "molde gerado sem referencias"
+  result.molde = templateRefinado(pedido)
+  if result.fontes.len > 0:
+    result.molde = comFontesReferencia(result.molde, result.consulta,
+                                       result.fontes)
+  result.dicas = dicasTermosVagos(pedido)
+  result.avaliacao = evaluateText(result.molde)
+
+proc melhorarJson*(r: ResultadoMelhorar): JsonNode =
+  ## JSON da web (e de quem quiser o melhorar estruturado): molde,
+  ## fato citado dentro dele, fontes, dicas, nota com a conta,
+  ## placeholders e secoes sem conteudo. `depois` e o report do
+  ## avaliador, mesmo formato do /refinar.
+  var dicas = newJArray()
+  for (termo, sugestao) in r.dicas:
+    dicas.add(%*{"termo": termo, "metrica_sugerida": sugestao})
+  result = %*{
+    "pedido": r.pedido,
+    "consulta_pesquisa": r.consulta,
+    "molde": r.molde,
+    "fontes": fontesJson(r.consulta, r.fontes)["fontes"],
+    "dicas": dicas,
+    "nota": r.avaliacao.nota,
+    "resumo_nota": resumoNota(r.avaliacao),
+    "placeholders_nao_preenchidos":
+      r.avaliacao.placeholdersNaoPreenchidos,
+    "placeholders_lista": r.avaliacao.placeholdersLista,
+    "secoes_sem_conteudo": r.avaliacao.secoesSemConteudo,
+    "depois": report(r.avaliacao)}
+  if r.aviso.len > 0:
+    result["aviso_pesquisa"] = %r.aviso

@@ -1,8 +1,10 @@
 ## Testes da pesquisa na internet sem rede: parser RSS sobre fixture,
 ## formatacao Markdown/JSON. A busca real e manual (fora da CI).
-import std/[unittest, strutils, json, os]
+import std/[unittest, strutils, json, os, net, times, monotimes]
 import pesquisa
 import montar_pacote_cego
+import avaliar_prompt
+import ambiente
 
 const RssFixture = """<?xml version="1.0" encoding="utf-8"?>
 <rss version="2.0"><channel>
@@ -121,6 +123,178 @@ suite "pesquisa (parser e formatacao, sem rede)":
     let soBing = prePreencherEscopo(molde, mistas[0 .. 1])
     check "UNO card game rules" in soBing
 
+  test "uso real 3 assuntos: consulta limpa sem formato/verbo":
+    # Ciclo 15, uso real --pesquisa --nivel profunda (2026-12-29).
+    check limparConsulta("monte uma bicicleta aro 29") ==
+          "bicicleta aro 29"
+    check limparConsulta("crie um servidor http em nim") ==
+          "servidor http nim"
+    check limparConsulta("cria um servidor http em nim") ==
+          "servidor http nim"
+    check limparConsulta("faca um video de tenis de corrida") ==
+          "tenis corrida"
+    check limparConsulta("faça uma foto da bicicleta aro 29") ==
+          "bicicleta aro 29"
+    # Formato que e o assunto nao cai.
+    check limparConsulta("crie um editor de video") == "editor video"
+    check limparConsulta("faca um video game") == "video game"
+    check limparConsulta("faca um video") == "video"
+
+  test "uso real 3 assuntos: ESCOPO so com fonte do assunto":
+    let molde = "ESCOPO / CENA\n- <itens concretos>\n\nINTERFACES / CONTROLES\n"
+    # (a) produto fisico: Bing en-US trouxe lei da Indonesia (5/5);
+    # a Wikipedia da bicicleta entra, a lei nao.
+    let bike = prePreencherEscopo(molde, @[
+      Fonte(titulo: "Indonesia PDP Law Implementing Regulation",
+            url: "https://exemplo.invalid/pdp",
+            trecho: "Personal Data Protection Law No. 27 of 2022"),
+      Fonte(titulo: "Bicicleta (Wikipedia pt)",
+            url: "https://pt.wikipedia.org/wiki/Bicicleta",
+            trecho: "veiculo com duas rodas, aro de 29 polegadas no modelo adulto")],
+      "bicicleta aro 29")
+    check "pt.wikipedia.org/wiki/Bicicleta" in bike
+    check "Indonesia" notin bike
+    # (b) codigo: Python (Wikipedia) nao entra em servidor http nim;
+    # Servidor (Wikipedia, vinda do Bing) entra.
+    let servidor = prePreencherEscopo(molde, @[
+      Fonte(titulo: "Portal do Servidor",
+            url: "https://exemplo.invalid/portal",
+            trecho: "forca de trabalho do poder Executivo Federal"),
+      Fonte(titulo: "Servidor – Wikipédia, a enciclopédia livre",
+            url: "https://pt.wikipedia.org/wiki/Servidor",
+            trecho: "servidor http: software que responde requisicoes http de uma rede"),
+      Fonte(titulo: "Python (Wikipedia pt)",
+            url: "https://pt.wikipedia.org/wiki/Python",
+            trecho: "linguagem de programacao de alto nivel")],
+      "servidor http nim")
+    check "pt.wikipedia.org/wiki/Servidor" in servidor
+    check "Python" notin servidor
+    check "Portal do Servidor" notin servidor
+    # (c) video: Jogo eletronico nao entra em tenis corrida e, sem
+    # fonte do assunto, o ESCOPO fica como estava (sem fato errado).
+    let video = prePreencherEscopo(molde, @[
+      Fonte(titulo: "Jogo eletrônico (Wikipedia pt)",
+            url: "https://pt.wikipedia.org/wiki/Jogo_eletronico",
+            trecho: "videojogo com controles e imagens na televisao"),
+      Fonte(titulo: "Prime Video: Watch movies",
+            url: "https://exemplo.invalid/prime",
+            trecho: "stream popular movies and TV shows")],
+      "tenis corrida")
+    check video == molde
+    # Uno 94 continua entrando (titulo do assunto).
+    let uno = prePreencherEscopo(molde, @[
+      Fonte(titulo: "Fiat Uno (Wikipedia pt)",
+            url: "https://pt.wikipedia.org/wiki/Fiat_Uno",
+            trecho: "automovel compacto produzido pela Fiat")],
+      "Uno 94")
+    check "Fiat Uno" in uno
+
+  test "filtrarFontesIrrelevantes e escolherTituloWiki sem rede":
+    let fontes = @[
+      Fonte(titulo: "Indonesia PDP Law", url: "https://exemplo.invalid/pdp",
+            trecho: "Personal Data Protection Law"),
+      Fonte(titulo: "Bicicleta aro 29 em promocao",
+            url: "https://exemplo.invalid/bike",
+            trecho: "bicicleta ideal para sua necessidade"),
+      Fonte(titulo: "Pagina qualquer", url: "https://exemplo.invalid/29",
+            trecho: "capitulo 29 da lei")]
+    let filtradas = filtrarFontesIrrelevantes(fontes, "bicicleta aro 29")
+    check filtradas.len == 1
+    check filtradas[0].titulo == "Bicicleta aro 29 em promocao"
+    check filtrarFontesIrrelevantes(fontes, "").len == 3
+    check escolherTituloWiki("servidor http nim",
+            @[("Python", "servidor de aplicacao Zope"),
+              ("Servidor HTTP", "servidor http responde requisicoes"),
+              ("Nim", "linguagem")]) == "Servidor HTTP"
+    check escolherTituloWiki("tenis corrida",
+            @[("Jogo eletrônico", "videojogo"),
+              ("Tênis de mesa", "tenis de mesa ou ping-pong")]) == ""
+    check escolherTituloWiki("bicicleta aro 29",
+            @[("Bicicleta de montanha", "bicicleta todo o terreno"),
+              ("Roda de bicicleta", "aros metalicos de bicicletas")]) ==
+          "Roda de bicicleta"  # cobertura maior: bicicleta + aro
+    check escolherTituloWiki("Uno 94",
+            @[("Fiat Uno", "automovel compacto")]) == "Fiat Uno"
+    check escolherTituloWiki("", @[("Qualquer", "")]) == "Qualquer"
+    check escolherTituloWiki("bicicleta aro 29", @[]) == ""
+
+  test "referencias do prompt exigem cobertura (portal do servidor fora)":
+    let servidor = filtrarFontesCobertura(@[
+      Fonte(titulo: "Portal do Servidor",
+            url: "https://exemplo.invalid/portal",
+            trecho: "forca de trabalho do poder Executivo Federal"),
+      Fonte(titulo: "Servidor HTTP em Nim",
+            url: "https://exemplo.invalid/nim-http",
+            trecho: "servidor http escrito em nim com asynchttpserver")],
+      "servidor http nim")
+    check servidor.len == 1
+    check servidor[0].titulo == "Servidor HTTP em Nim"
+    let uno = filtrarFontesCobertura(@[
+      Fonte(titulo: "UNO Online - Play Free Online",
+            url: "https://exemplo.invalid/uno-game",
+            trecho: "play the classic card game online"),
+      Fonte(titulo: "Fiat Uno (Wikipedia pt)",
+            url: "https://pt.wikipedia.org/wiki/Fiat_Uno",
+            trecho: "automovel compacto produzido pela Fiat")],
+      "Uno 94")
+    # 1 termo com letra e ambiguo: com Wikipedia do assunto, as
+    # referencias sao so ela (jogo de cartas fora).
+    check uno.len == 1
+    check uno[0].titulo == "Fiat Uno (Wikipedia pt)"
+
+  test "referencia citada nao penaliza a nota (termo vago da fonte)":
+    # Uso real ciclo 15: trecho "mais rápido é o manejo" da
+    # Wikipedia derrubava o molde 37 -> 32. Referencia e ignorada.
+    let molde = "[VISAO] monte uma bicicleta aro 29\n\nESCOPO / CENA\n" &
+      "- <itens concretos>\n"
+    let comRef = prePreencherEscopo(molde, @[
+      Fonte(titulo: "Roda de bicicleta (Wikipedia pt)",
+            url: "https://pt.wikipedia.org/wiki/Roda_de_bicicleta",
+            trecho: "quanto mais ligeiras as rodas de bicicleta, " &
+                    "mais rápido é o manejo e maior o aro")],
+      "bicicleta aro 29")
+    check evaluateText(comRef).nota == evaluateText(molde).nota
+    check evaluateText(comRef).termosVagos.len == 0
+    # Termo vago fora da referencia continua penalizando.
+    check evaluateText(molde & "\n- entrega rápida e barata\n")
+            .termosVagos.len >= 1
+
+  test "consultaDoPedido tira o assunto do pedido existente":
+    # check/refine --pesquisa sem valor: consulta sai da VISAO.
+    check consultaDoPedido(
+      "[VISAO] monte uma bicicleta aro 29\n\nPRIORIDADES\n1. x\n") ==
+      "bicicleta aro 29"
+    check consultaDoPedido("[VISAO] monte uma bicicleta aro 29 rapida e barata\n") ==
+      "bicicleta aro 29"  # adjetivo vago nao e assunto
+    check consultaDoPedido(
+      "[VISÃO] Pedido original\nfaca um Uno 94\n\nPRIORIDADES\n") ==
+      "Uno 94"
+    check consultaDoPedido("crie um servidor http em nim\n") ==
+      "servidor http nim"
+    check consultaDoPedido(
+      "# Referencia a confirmar (nao e requisito): fato qualquer\n" &
+      "[VISAO] faca um video de tenis de corrida\n") == "tenis corrida"
+    check consultaDoPedido("") == ""
+    check consultaDoPedido("PRIORIDADES\n1. desempenho\n") ==
+      "1 desempenho"  # sem VISAO, 1a linha util (limite conhecido)
+
+  test "comFontesReferencia nao infla nota, metricas nem placeholders":
+    let refinado = "[VISAO] monte uma bicicleta aro 29\n\n" &
+      "ESCOPO / CENA\nSomente o pedido original, sem extras.\n\n" &
+      "INTERFACES / CONTROLES\nEntradas como descritas.\n"
+    let comFontes = comFontesReferencia(refinado, "bicicleta aro 29", @[
+      Fonte(titulo: "Roda de bicicleta (Wikipedia pt)",
+            url: "https://pt.wikipedia.org/wiki/Roda_de_bicicleta",
+            trecho: "aro de 29 polegadas, manejo rapido e barato")])
+    check "REFERENCIAS PESQUISADAS" in comFontes
+    check evaluateText(comFontes).nota == evaluateText(refinado).nota
+    check evaluateText(comFontes).ancoradas ==
+          evaluateText(refinado).ancoradas
+    check evaluateText(comFontes).placeholdersNaoPreenchidos ==
+          evaluateText(refinado).placeholdersNaoPreenchidos
+    check evaluateText(comFontes).termosVagos.len == 0
+    check comFontesReferencia(refinado, "x", @[]) == refinado
+
   test "cache de fontes grava, le e expira sem rede":
     let dir = getTempDir() / "cc-cache-fontes-teste"
     createDir(dir)
@@ -146,4 +320,319 @@ suite "pesquisa (parser e formatacao, sem rede)":
               trecho: "cache")])
     check fontesDoCacheSePermitido(caminho, usarCache = true).len == 1
     check fontesDoCacheSePermitido(caminho, usarCache = false).len == 0
+    removeDir(dir)
+
+  test "cache corrompido vira miss sem crash e regrava por cima":
+    # Ciclo 17: JSON invalido/truncado ja era miss, mas estrutura
+    # errada crashava (AssertionDefect iterando JsonNode) ou
+    # bloqueava a rede com fonte vazia, e timestamp no futuro era
+    # aceito para sempre.
+    let dir = getTempDir() / "cc-cache-corrompido-teste"
+    createDir(dir)
+    let caminho = caminhoCacheFontes("bicicleta aro 29", "rapida",
+                                     "en-US", 5, dir)
+    let agora = epochTime()
+    for conteudo in [
+        "lixo nao-json",
+        "{\"gravado_em\":" & $agora & ",\"fontes\":[{\"titulo\":\"x\"",
+        "{\"gravado_em\":" & $agora & ",\"fontes\":\"lixo\"}",
+        "{\"gravado_em\":" & $agora & ",\"fontes\":[123]}",
+        "{\"gravado_em\":" & $agora &
+          ",\"fontes\":[{\"titulo\":\"\",\"url\":\"\",\"trecho\":\"\"}]}",
+        "{\"gravado_em\":" & $agora & ",\"fontes\":[]}",
+        "{\"gravado_em\":\"ontem\",\"fontes\":[{\"titulo\":\"Bicicleta\"," &
+          "\"url\":\"https://exemplo.invalid/b\"}]}",
+        "{\"gravado_em\":" & $(agora + 999999.0) &
+          ",\"fontes\":[{\"titulo\":\"Bicicleta aro\"," &
+          "\"url\":\"https://exemplo.invalid/b\",\"trecho\":\"aro\"}]}",
+        "[1,2,3]"]:
+      writeFile(caminho, conteudo)
+      check lerCacheFontes(caminho, agora = agora).len == 0
+    # Tolerancia declarada de relogio: gravado_em ate 5 min no
+    # futuro e aceito (folga entre maquinas); alem disso e miss.
+    # Fronteira provada: +299 s le, +301 s nao le.
+    for (desloc, esperado) in [(299.0, 1), (301.0, 0)]:
+      writeFile(caminho,
+        "{\"gravado_em\":" & $(agora + desloc) &
+        ",\"fontes\":[{\"titulo\":\"Bicicleta aro\"," &
+        "\"url\":\"https://exemplo.invalid/b\",\"trecho\":\"aro\"}]}")
+      check lerCacheFontes(caminho, agora = agora).len == esperado
+    # Regrava por cima do corrompido e le de volta; sem sobra de tmp.
+    gravarCacheFontes(caminho,
+      @[Fonte(titulo: "Bicicleta aro 29",
+              url: "https://exemplo.invalid/bike", trecho: "aro 29")],
+      agora = agora)
+    let lidas = lerCacheFontes(caminho, agora = agora + 10)
+    check lidas.len == 1
+    check lidas[0].titulo == "Bicicleta aro 29"
+    var sobras = 0
+    for _, f in walkDir(dir):
+      if ".tmp-" in f: inc sobras
+    check sobras == 0
+    removeDir(dir)
+
+  test "consulta vazia ou so stopwords nao tem assunto nem busca":
+    for consulta in ["", "   ", "faca um", "de a o para", "the and of",
+                     "!!!", "crie uma"]:
+      check not temAssuntoConsulta(consulta)
+    for consulta in ["Uno 94", "bicicleta aro 29", "nim"]:
+      check temAssuntoConsulta(consulta)
+    # obterFontes/fonteWikipedia barram antes de cache/rede.
+    expect ValueError:
+      discard obterFontes("faca um")
+    check fonteWikipedia("de a o").len == 0
+    # Timeout fora do teto declarado tambem e erro antes da rede.
+    expect ValueError:
+      discard obterFontes("bicicleta aro 29", timeoutSeg = 0.0)
+    expect ValueError:
+      discard obterFontes("bicicleta aro 29",
+                          timeoutSeg = MaxTimeoutPesquisaSegundos.float + 1)
+    check TetoPesquisaSegundos == 45
+    check MaxTimeoutPesquisaSegundos == 120
+    check restanteSegundos(100.0, agora = 97.5) == 2.5
+    check restanteSegundos(100.0, agora = 101.0) == 0.0
+
+  test "teto de espera: fonte travada nao dobra via retry":
+    # Servidor localhost que aceita a conexao e nunca responde
+    # (sem rede externa): baixar com prazo de 1 s tem que falhar
+    # em ~1 s, nao 2 s (curl+dobro no wget) nem 60 s (30+30).
+    let servidor = newSocket()
+    servidor.setSockOpt(OptReuseAddr, true)
+    servidor.bindAddr(Port(0), "127.0.0.1")
+    servidor.listen()
+    let (_, porta) = servidor.getLocalAddr()
+    let url = "http://127.0.0.1:" & $porta.int & "/travado"
+    let ini = getMonoTime()
+    expect IOError:
+      discard baixar(url, epochTime() + 1.0)
+    let decorridoMs = (getMonoTime() - ini).inMilliseconds
+    check decorridoMs < 1900
+    # Prazo ja esgotado: erro imediato, sem comecar tentativa.
+    let ini2 = getMonoTime()
+    expect IOError:
+      discard baixar(url, epochTime() - 1.0)
+    check (getMonoTime() - ini2).inMilliseconds < 500
+    servidor.close()
+
+  test "termo especifico: ano curto/longo, aro/polegadas, sem numero":
+    # Ciclo 19: o fato generico da Wikipedia (Uno lancado em 1983,
+    # roda sem tamanho) nao parametrizava o pedido especifico.
+    check termosEspecificos("Uno 94") == @["1994", "94"]
+    check termosEspecificos("Fiat Uno 1994") == @["1994", "94"]
+    check termosEspecificos("bicicleta aro 29") ==
+          @["aro 29", "29 polegadas", "29 pol", "29er", "29"]
+    check termosEspecificos("servidor http nim").len == 0
+    check termosEspecificos("iphone 15") == @["15"]  # nao vira 2015
+    check consultaComplementar("Uno 94") == "Uno 1994 ficha tecnica"
+    check consultaComplementar("Uno 94", @[
+      Fonte(titulo: "Fiat Uno (Wikipedia pt)",
+            url: "https://pt.wikipedia.org/wiki/Fiat_Uno",
+            trecho: "automovel compacto")]) ==
+          "Fiat Uno 1994 ficha tecnica"
+    check consultaComplementar("bicicleta aro 29", @[
+      Fonte(titulo: "Roda de bicicleta (Wikipedia pt)",
+            url: "https://pt.wikipedia.org/wiki/Roda_de_bicicleta",
+            trecho: "roda desenhada para bicicletas")]) ==
+          "bicicleta aro 29 polegadas"
+    check consultaComplementar("servidor http nim") == ""
+    let generica = Fonte(titulo: "Fiat Uno (Wikipedia pt)",
+      url: "https://pt.wikipedia.org/wiki/Fiat_Uno",
+      trecho: "lancado na Europa em 1983 e no Brasil em 1984")
+    check precisaBuscaComplementar(@[generica], "Uno 94")
+    check not precisaBuscaComplementar(@[generica], "servidor http")
+    # Titulo especifico com trecho generico nao basta p/ o fato:
+    # a complementar ainda cabe; frase com o ano dispensa.
+    check precisaBuscaComplementar(@[
+      Fonte(titulo: "Fiat Uno 1994 ficha tecnica",
+            url: "https://exemplo.invalid/uno94",
+            trecho: "motor 1.0")], "Uno 94")
+    check not precisaBuscaComplementar(@[
+      Fonte(titulo: "Fiat Uno 1994 ficha tecnica",
+            url: "https://exemplo.invalid/uno94",
+            trecho: "O Uno 1994 tem motor 1.0")], "Uno 94")
+    check precisaBuscaComplementar(@[], "bicicleta aro 29")
+
+  test "ESCOPO prefere frase especifica de fontes mistas sem rede":
+    let molde = "ESCOPO / CENA\n- <itens concretos>\n\nINTERFACES / CONTROLES\n"
+    # Generica primeiro (ordem real profunda), ficha especifica
+    # depois, jogo de cartas no meio: fato especifico abre o
+    # ESCOPO, Wikipedia generica vira contexto, cartas fora.
+    let doc = prePreencherEscopo(molde, @[
+      Fonte(titulo: "Fiat Uno (Wikipedia pt)",
+            url: "https://pt.wikipedia.org/wiki/Fiat_Uno",
+            trecho: "automovel compacto lancado na Europa em 1983"),
+      Fonte(titulo: "UNO card game rules",
+            url: "https://exemplo.invalid/cartas",
+            trecho: "match a card by number or color"),
+      Fonte(titulo: "Fiat Uno 1994 ficha tecnica",
+            url: "https://exemplo.invalid/uno94",
+            trecho: "O Uno 1994 tem motor 1.0 de 58 cv e cambio manual.")],
+      "Uno 94")
+    let escopo = doc[doc.find("ESCOPO / CENA") ..< doc.find("INTERFACES")]
+    check escopo.find("Uno 1994 tem motor") >= 0
+    check escopo.find("Uno 1994 tem motor") <
+          escopo.find("automovel compacto")
+    check "card game" notin escopo
+    check "Limite da pesquisa" notin escopo
+    # Mencao depois do corte de 240: a frase especifica vence o
+    # comeco generico do mesmo trecho (janela com a mencao dentro).
+    let longa = Fonte(titulo: "Fiat Uno (Wikipedia pt)",
+      url: "https://pt.wikipedia.org/wiki/Fiat_Uno",
+      trecho: "O Fiat Uno e um automovel compacto fabricado pela " &
+        "Fiat, lancado na Europa em 1983 e no Brasil no ano " &
+        "seguinte, com segunda geracao lancada em 2010 para a " &
+        "America Latina e producao encerrada em 2021 apos 37 anos " &
+        "de vendas no mercado brasileiro. Em 1994, a primazia do " &
+        "turbo: primeiro carro nacional com turbocompressor de " &
+        "fabrica e motor italiano de 1372 cm3.")
+    let fato = fatoDoEscopo(longa, "Uno 94")
+    check "1994" in fato
+    check fato.len <= 240
+    check "lancado na Europa em 1983" notin fato
+    # Bicicleta: frase de 29 polegadas vence a definicao generica.
+    let bike = prePreencherEscopo(molde, @[
+      Fonte(titulo: "Roda de bicicleta (Wikipedia pt)",
+            url: "https://pt.wikipedia.org/wiki/Roda_de_bicicleta",
+            trecho: "Uma roda de bicicleta e uma roda desenhada " &
+              "para bicicletas, composta de pneu, camara de ar, " &
+              "aro, cubo central e raios. A pneumatica media de " &
+              "bicicleta de montanha de 29 polegadas tem diametro " &
+              "exterior de aproximadamente 28,5 polegadas.")],
+      "bicicleta aro 29")
+    check "29 polegadas tem diametro" in bike
+    check "roda desenhada para bicicletas" notin bike
+    # Cobertura das referencias mantem a ficha especifica ao lado
+    # da Wikipedia e continua barrando o jogo de cartas sem ano.
+    let refs = filtrarFontesCobertura(@[
+      Fonte(titulo: "UNO Online - Play Free Online",
+            url: "https://exemplo.invalid/uno-game",
+            trecho: "play the classic card game online"),
+      Fonte(titulo: "Fiat Uno (Wikipedia pt)",
+            url: "https://pt.wikipedia.org/wiki/Fiat_Uno",
+            trecho: "automovel compacto produzido pela Fiat"),
+      Fonte(titulo: "Fiat Uno 1994 ficha tecnica",
+            url: "https://exemplo.invalid/uno94",
+            trecho: "motor 1.0, 58 cv")], "Uno 94")
+    check refs.len == 2
+    check refs[0].titulo == "Fiat Uno (Wikipedia pt)"
+    check refs[1].titulo == "Fiat Uno 1994 ficha tecnica"
+    # Anuncio com aro so no titulo nao abre o ESCOPO: frase
+    # especifica no trecho primeiro, Wikipedia generica mantem
+    # vaga de contexto no teto de 3 fatos.
+    let lojas = prePreencherEscopo(molde, @[
+      Fonte(titulo: "Bicicleta Aro 29 Sutton",
+            url: "https://exemplo.invalid/loja1",
+            trecho: "A bicicleta e leve e confortavel, com bom " &
+                    "cambio e freios de qualidade."),
+      Fonte(titulo: "Bicicleta Aro 29 Highlevel",
+            url: "https://exemplo.invalid/loja2",
+            trecho: "Quadro de aluminio aro 29, resistente e " &
+                    "agil nas trilhas."),
+      Fonte(titulo: "Bicicleta Blitz Aro 29",
+            url: "https://exemplo.invalid/loja3",
+            trecho: "A Terral de aro 29 e ideal para terra batida."),
+      Fonte(titulo: "Roda de bicicleta (Wikipedia pt)",
+            url: "https://pt.wikipedia.org/wiki/Roda_de_bicicleta",
+            trecho: "Uma roda de bicicleta e composta de pneu, " &
+                    "camara de ar, aro, cubo e raios.")],
+      "bicicleta aro 29")
+    let escopoLojas = lojas[lojas.find("ESCOPO / CENA") ..<
+                            lojas.find("INTERFACES")]
+    check escopoLojas.find("Quadro de aluminio aro 29") >= 0
+    check escopoLojas.find("Quadro de aluminio aro 29") <
+          escopoLojas.find("Uma roda de bicicleta")
+    check "leve e confortavel" notin escopoLojas
+    # Frase especifica prova relevancia mesmo sem o 2o termo:
+    # "Bicicleta" (es) com "29 pulgadas" entra p/ aro 29.
+    let espanhola = prePreencherEscopo(molde, @[
+      Fonte(titulo: "Bicicleta - Wikipedia",
+            url: "https://es.wikipedia.org/wiki/Bicicleta",
+            trecho: "La bicicleta 29 son bicicletas de montana " &
+                    "que usan ruedas de 29 pulgadas.")],
+      "bicicleta aro 29")
+    check "29 pulgadas" in espanhola
+
+  test "sem mencao especifica: generico mantido, limite, nota igual":
+    let molde = "[VISAO] faca um Uno 94\n\nESCOPO / CENA\n" &
+      "- <itens concretos>\n\nINTERFACES / CONTROLES\n"
+    let doc = prePreencherEscopo(molde, @[
+      Fonte(titulo: "Fiat Uno (Wikipedia pt)",
+            url: "https://pt.wikipedia.org/wiki/Fiat_Uno",
+            trecho: "automovel compacto lancado na Europa em 1983")],
+      "Uno 94")
+    check "automovel compacto" in doc  # generico nao some
+    check "Limite da pesquisa: nenhuma fonte citada traz frase " &
+          "com o termo especifico '1994' de 'Uno 94'" in doc
+    check "1994 tem motor" notin doc  # nada inventado
+    check evaluateText(doc).nota == evaluateText(molde).nota
+    # Frases do texto completo: cabecalho de secao fora, decimal
+    # nao quebra a frase, melhor frase do assunto primeiro.
+    let frases = frasesEspecificasDoTexto(
+      "== 29 polegadas / aro de 622 mm ==\n" &
+      "As rodas de 29 polegadas ajustam-se ao aro de 622 mm. " &
+      "O pneu medio de bicicleta aro 29 mede 2.4 polegadas de " &
+      "largura. Outra frase sem o termo.", "bicicleta aro 29", 2)
+    check frases.len == 2
+    check "==" notin frases.join(" ")
+    check "2.4 polegadas" in frases.join(" ")
+
+  test "cache negativo da complementar sem rede":
+    let dir = getTempDir() / "cc-cache-complementar-teste"
+    createDir(dir)
+    let caminho = caminhoCacheFontes("Fiat Uno 1994 ficha tecnica",
+                                     "complementar", "pt-BR", 5, dir)
+    check not cacheComplementarVazio(caminho)
+    gravarCacheFontes(caminho, @[], agora = 1_000_000.0)
+    check cacheComplementarVazio(caminho, agora = 1_000_100.0)
+    check not cacheComplementarVazio(caminho,
+      agora = 1_000_000.0 + TtlFontesSegundos.float + 1)
+    check lerCacheFontes(caminho, agora = 1_000_100.0).len == 0
+    writeFile(caminho, "lixo nao-json")
+    check not cacheComplementarVazio(caminho, agora = 1_000_100.0)
+    removeDir(dir)
+
+suite "ambiente Windows (cache, UTF-16, rename)":
+  test "base do cache por sistema, com separador do sistema":
+    # Windows: %LOCALAPPDATA%\corretor-cego; sem LOCALAPPDATA,
+    # cai no perfil/.cache. Linux/macOS: ~/.cache/corretor-cego
+    # mesmo com LOCALAPPDATA presente no ambiente.
+    check dirCachePadrao("C:" / "Users" / "eu",
+                         "C:" / "Users" / "eu" / "AppData" / "Local",
+                         true) ==
+          "C:" / "Users" / "eu" / "AppData" / "Local" / "corretor-cego"
+    check dirCachePadrao("C:" / "Users" / "eu", "", true) ==
+          "C:" / "Users" / "eu" / ".cache" / "corretor-cego"
+    check dirCachePadrao("/home/eu", "C:" / "Local", false) ==
+          "/home/eu" / ".cache" / "corretor-cego"
+    check dirCacheFontes().endsWith("fontes")
+
+  test "utf16ParaUtf8: acento, par substituto e substituto solto":
+    # "faça coração" em UTF-16, como chega da linha de comando
+    # larga do Windows; emoji fora do BMP via par substituto.
+    let unidades: seq[uint16] = @[0x66'u16, 0x61, 0xE7, 0x61, 0x20,
+      0x63, 0x6F, 0x72, 0x61, 0xE7, 0xE3, 0x6F]
+    check utf16ParaUtf8(unidades) == "faça coração"
+    check utf16ParaUtf8(@[0xD83D'u16, 0xDE00]) == "😀"
+    check utf16ParaUtf8(@[0xD83D'u16, 0x61]) == "�a"
+    check utf16ParaUtf8(@[0xDE00'u16]) == "�"
+    check utf16ParaUtf8(newSeq[uint16]()) == ""
+
+  test "gravarCacheFontes renomeia por cima do existente":
+    # O rename do ciclo 17: segunda gravacao substitui a
+    # primeira (no Windows, moveFile por cima falha e o
+    # fallback remove+renomeia), sem .tmp sobrando.
+    let dir = getTempDir() / "cc-cache-rename-teste"
+    createDir(dir)
+    let caminho = dir / "fontes.json"
+    gravarCacheFontes(caminho, @[Fonte(titulo: "primeira",
+      url: "https://exemplo.invalid/1", trecho: "a")])
+    gravarCacheFontes(caminho, @[Fonte(titulo: "segunda coração",
+      url: "https://exemplo.invalid/2", trecho: "b")])
+    let lidas = lerCacheFontes(caminho)
+    check lidas.len == 1
+    check lidas[0].titulo == "segunda coração"
+    var tmpRestante = false
+    for kind, path in walkDir(dir):
+      if ".tmp-" in path: tmpRestante = true
+    check not tmpRestante
     removeDir(dir)
