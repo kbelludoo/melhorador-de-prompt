@@ -8,7 +8,23 @@
 ##   %LOCALAPPDATA%\corretor-cego\o200k_base.tiktoken)
 ## Download via curl/wget do sistema (o httpclient com -d:ssl depende de
 ## libssl e nao atravessa proxy HTTP; curl.exe existe no Windows 10+).
-## Para uso offline, aponte CORRETOR_CEGO_O200K para um arquivo ja baixado.
+## Para uso offline, aponte CORRETOR_CEGO_O200K para um arquivo ja
+## baixado: arquivo explicito nunca e baixado por cima nem substituido
+## (inexistente/diretorio/corrompido e erro claro nomeando a variavel).
+##
+## Corrupcao (ciclo 28): o vocabulario so e aceito inteiro e exato --
+## 199.998 ranks contiguos 0..199.997, uma linha "<base64> <rank>" por
+## token, sem duplicado. Truncado (mesmo a 90%), linha invalida, rank
+## negativo/duplicado ou campo a mais/menos e erro nomeando arquivo e
+## linha, nunca contagem errada em silencio. Cache gerenciado
+## corrompido se cura: baixa de novo, valida o temporario ANTES de
+## renomear por cima (download lixo/truncado nao envenena o cache) e
+## so entao substitui; se o download falhar, o arquivo ruim fica onde
+## esta e o erro diz os dois fatos. Duas instancias baixando ao mesmo
+## tempo duplicam o download (temporario unico por processo, rename
+## atomico; quem termina depois aproveita o cache valido do outro em
+## vez de renomear por cima) -- travar prenderia uma na espera da
+## outra por um download lento, mesmo limite do cache de fontes.
 ##
 ## O pre-tokenizador e manual (sem PCRE, que nao existe neste ambiente
 ## nem e garantido no Windows): replica as alternativas do regex oficial
@@ -21,18 +37,89 @@ import std/[os, osproc, strutils, tables, base64, unicode]
 import ambiente  # base do cache por sistema (LOCALAPPDATA no Windows)
 
 const VocabUrl = "https://openaipublic.azureedge.net/encodings/o200k_base.tiktoken"
+const TotalRanksO200k = 199_998
+  ## Ranks do o200k_base oficial (0..199.997). O encoding e fixo:
+  ## contagem diferente e arquivo truncado/adulterado, nao versao nova.
 
 type Bpe* = object
   ranks: Table[string, int]
 
-proc cachePath(): string =
-  let direto = getEnv("CORRETOR_CEGO_O200K")
-  if direto.len > 0: return direto
-  dirCacheBase() / "o200k_base.tiktoken"
+proc invalido(caminho, detalhe: string): ref IOError =
+  newException(IOError, "Vocabulario o200k_base invalido em " &
+               caminho & ": " & detalhe)
 
-proc baixar(destino: string) =
-  createDir(parentDir(destino))
-  let tmp = destino & ".tmp-" & $getCurrentProcessId()
+proc lerVocabulario(caminho: string): Bpe =
+  ## Parse estrito: qualquer desvio e IOError nomeando arquivo e
+  ## linha. Linha em branco e tolerada (nao muda rank nenhum); o
+  ## total exato no fim pega truncamento em fronteira de linha.
+  result.ranks = initTable[string, int](262144)
+  var vistos = newSeq[bool](TotalRanksO200k)
+  var numeroLinha = 0
+  try:
+    for linha in lines(caminho):
+      inc numeroLinha
+      let partes = strutils.splitWhitespace(linha)
+      if partes.len == 0: continue
+      if partes.len != 2:
+        raise invalido(caminho, "linha " & $numeroLinha &
+          " devia ser '<base64> <rank>' e tem " & $partes.len &
+          " campo(s)")
+      if partes[1].len == 0 or partes[1].len > 6 or
+         not partes[1].allCharsInSet(Digits):
+        raise invalido(caminho, "linha " & $numeroLinha &
+          " com rank nao numerico: '" & partes[1] & "'")
+      let rank = parseInt(partes[1])
+      if rank >= TotalRanksO200k:
+        raise invalido(caminho, "linha " & $numeroLinha &
+          " com rank fora da faixa 0.." & $(TotalRanksO200k - 1) &
+          ": " & $rank)
+      if vistos[rank]:
+        raise invalido(caminho, "linha " & $numeroLinha &
+          " repete o rank " & $rank)
+      var token: string
+      try:
+        token = decode(partes[0])
+      except ValueError:
+        raise invalido(caminho, "linha " & $numeroLinha &
+          " com base64 invalido")
+      if token.len == 0:
+        raise invalido(caminho, "linha " & $numeroLinha &
+          " com token vazio")
+      if token in result.ranks:
+        raise invalido(caminho, "linha " & $numeroLinha &
+          " repete um token ja visto")
+      vistos[rank] = true
+      result.ranks[token] = rank
+  except IOError as e:
+    # IOError nosso (invalido) ja nomeia arquivo/linha; o do
+    # sistema (sumiu/permissao no meio da leitura) ganha contexto.
+    if e.msg.startsWith("Vocabulario o200k_base invalido"):
+      raise
+    raise invalido(caminho, "nao consegui ler (" & e.msg & ")")
+  if result.ranks.len != TotalRanksO200k:
+    raise invalido(caminho, "tem " & $result.ranks.len &
+      " ranks e o o200k_base tem " & $TotalRanksO200k &
+      " (arquivo truncado ou de outro encoding)")
+
+proc baixar(destino: string): Bpe =
+  ## Baixa, valida o temporario e so entao renomeia por cima do
+  ## destino: download truncado/lixo nao envenena o cache, e falha
+  ## nao deixa temporario orfao nem destroi o arquivo anterior.
+  let pai = parentDir(destino)
+  try:
+    if pai.len > 0: createDir(pai)
+  except CatchableError as e:
+    raise newException(IOError,
+      "Nao consegui criar a pasta do cache do vocabulario '" &
+      pai & "' (" & e.msg & "); confira CORRETOR_CEGO_CACHE_DIR " &
+      "e a permissao da pasta")
+  let tmp = destino & ".tmp-" & sufixoTmpUnico()
+  defer:
+    try:
+      if fileExists(tmp): removeFile(tmp)
+    except CatchableError:
+      discard
+  var ultimoDetalhe = ""
   for cmd in ["curl -fsSL -o " & quoteShell(tmp) & " " & quoteShell(VocabUrl),
               "wget -q -O " & quoteShell(tmp) & " " & quoteShell(VocabUrl)]:
     # No Windows, programa ausente levanta OSError em vez de
@@ -45,29 +132,70 @@ proc baixar(destino: string) =
       code = -1
     if code == 0 and fileExists(tmp) and getFileSize(tmp) > 1_000_000:
       try:
-        moveFile(tmp, destino)
-      except OSError:
-        # Windows nao renomeia por cima de arquivo existente.
-        if fileExists(destino): removeFile(destino)
-        moveFile(tmp, destino)
+        result = lerVocabulario(tmp)
+      except IOError as e:
+        # Baixou mas nao e o vocabulario (proxy devolvendo pagina,
+        # truncamento que o curl nao viu): tenta o proximo
+        # programa e nao instala nada no cache.
+        ultimoDetalhe = e.msg
+        continue
+      # Outra instancia pode ter instalado um cache valido
+      # enquanto baixavamos: aproveitar o dela em vez de renomear
+      # por cima (no Windows o rename por cima tem janela
+      # remover+renomear em que um leitor veria o arquivo sumir).
+      if fileExists(destino):
+        try:
+          return lerVocabulario(destino)
+        except IOError:
+          discard  # destino ruim: o nosso valido renomeia por cima
+      moverPorCima(tmp, destino)
       return
   raise newException(IOError,
     "Nao foi possivel baixar o vocabulario o200k_base de " & VocabUrl &
     " (precisa de curl ou wget e rede na primeira execucao; " &
-    "ou aponte CORRETOR_CEGO_O200K para o arquivo ja baixado)")
+    "ou aponte CORRETOR_CEGO_O200K para o arquivo ja baixado)" &
+    (if ultimoDetalhe.len > 0:
+       "; o que baixou nao era o vocabulario valido (" &
+       ultimoDetalhe & ")"
+     else: ""))
 
 proc carregarBpe*(): Bpe =
-  let caminho = cachePath()
-  if not fileExists(caminho):
-    baixar(caminho)
-  result.ranks = initTable[string, int](262144)
-  for linha in lines(caminho):
-    let partes = strutils.splitWhitespace(linha)
-    if partes.len == 2:
-      result.ranks[decode(partes[0])] = parseInt(partes[1])
-  if result.ranks.len < 100_000:
-    raise newException(IOError, "Vocabulario o200k_base invalido em " & caminho)
-
+  let direto = getEnv("CORRETOR_CEGO_O200K")
+  if direto.len > 0:
+    # Arquivo explicito do usuario: nunca baixar por cima, criar
+    # pasta ou substituir. Erro nomeia a variavel e o caminho.
+    if dirExists(direto):
+      raise newException(IOError,
+        "CORRETOR_CEGO_O200K aponta para um diretorio, nao para " &
+        "o arquivo do vocabulario: " & direto)
+    if not fileExists(direto):
+      raise newException(IOError,
+        "CORRETOR_CEGO_O200K aponta para arquivo inexistente: " &
+        direto & " (baixe o o200k_base.tiktoken ou remova a " &
+        "variavel para usar o cache com download automatico)")
+    return lerVocabulario(direto)
+  let caminho = dirCacheBase() / "o200k_base.tiktoken"
+  if dirExists(caminho):
+    raise newException(IOError,
+      "O cache do vocabulario e um diretorio, nao um arquivo: " &
+      caminho & " (remova/renomeie essa pasta para o download " &
+      "automatico voltar a funcionar)")
+  if fileExists(caminho):
+    try:
+      return lerVocabulario(caminho)
+    except IOError as e:
+      # Cache gerenciado corrompido/truncado se cura baixando de
+      # novo (antes: erro para sempre ate apagar a mao, ou pior,
+      # truncado a 90% contando errado em silencio). Se o
+      # download falhar, os dois fatos vao no erro e o arquivo
+      # ruim permanece intacto.
+      try:
+        return baixar(caminho)
+      except IOError as falhaDownload:
+        raise newException(IOError, e.msg &
+          "; tentei baixar de novo e falhou: " &
+          falhaDownload.msg)
+  baixar(caminho)
 # --- Pre-tokenizador (regex oficial do o200k_base, manual) ---
 
 type Cat = enum

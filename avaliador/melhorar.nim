@@ -96,24 +96,29 @@ proc buscarFontesAssunto*(consulta: string, profundo: bool,
   ## Fontes relevantes do assunto (limpeza + cobertura) p/
   ## melhorar/check/refine. Sem fonte ou sem rede: aviso claro e
   ## lista vazia -- quem chama mantem molde/nota/exit normais.
-  ## Timeout fora de 1..120 e --max nao numerico (com assunto p/
-  ## buscar): ValueError, erro claro de quem chama. Cache TTL 6h
-  ## e teto total de espera sao os de obterFontes (pesquisa.nim).
+  ## Timeout fora de 1..120 e --max invalido: ValueError, erro
+  ## claro de quem chama, mesmo sem assunto (igual --nivel/
+  ## --timeout-pesquisa na CLI). Cache TTL 6h e teto total de
+  ## espera sao os de obterFontes (pesquisa.nim).
   if timeoutSeg < 1.0 or timeoutSeg > MaxTimeoutPesquisaSegundos.float:
     raise newException(ValueError,
       "--timeout-pesquisa deve ficar entre 1 e " &
       $MaxTimeoutPesquisaSegundos & " segundos (padrao " &
       $TetoPesquisaSegundos & ")")
-  if not temAssuntoConsulta(consulta):
-    return (@[], "Aviso: consulta de pesquisa sem assunto (vazia " &
-      "ou so stopwords): '" & consulta.strip() &
-      "'; seguindo sem fontes (use --pesquisa \"<assunto>\")")
   var maximoN: int
   try:
     maximoN = parseInt(maximo)
   except ValueError:
     raise newException(ValueError,
-      "--max deve ser um numero inteiro; recebido: '" & maximo & "'")
+      "--max deve ser um inteiro >= 1; recebido: '" & maximo & "'")
+  if maximoN < 1:
+    # --max 0/-3 antes gastava rede e voltava "nenhuma fonte".
+    raise newException(ValueError,
+      "--max deve ser um inteiro >= 1; recebido: " & $maximoN)
+  if not temAssuntoConsulta(consulta):
+    return (@[], "Aviso: consulta de pesquisa sem assunto (vazia " &
+      "ou so stopwords): '" & consulta.strip() &
+      "'; seguindo sem fontes (use --pesquisa \"<assunto>\")")
   try:
     result.fontes = filtrarFontesCobertura(
       obterFontes(consulta, maximoN, mercado, profundo,

@@ -216,7 +216,7 @@ suite "refinador local (CLI + HTTP)":
                    ("Origin", "http://example.org")]).code == 403
     check request("POST", "/melhorar", pedido, h,
                   host = "example.org").code == 403
-    check request("GET", "/melhorar").code == 404
+    check request("GET", "/melhorar").code == 405
     # Com cache semeado: molde, fato citado no ESCOPO, dicas, nota
     # e placeholders num JSON so.
     let inicio = getMonoTime()
@@ -274,6 +274,124 @@ suite "refinador local (CLI + HTTP)":
       check parseJson(b)["erro"].getStr().len > 0
     check request("POST", "/melhorar", " ", h).code == 400
     check request("POST", "/melhorar", "\xff", h).code == 400
+
+  test "HTTP robustez: hostil vira erro claro, servidor segue vivo":
+    # Ciclo 26: marretada na web local. Defeitos provados antes:
+    # /otimizar vazio/UTF-8 = 500 generico (validava so depois de
+    # chamar o subprocesso); corpo >64 KB enviado inteiro cortava
+    # a conexao sem resposta; mercado=-- passava; parametro
+    # desconhecido/duplicado/sem '=' era ignorado em silencio;
+    # metodo errado e rota inexistente = 404 vazio.
+    let probe = newSocket()
+    probe.bindAddr(Port(0), "127.0.0.1")
+    port = int(probe.getLocalAddr()[1])
+    probe.close()
+    let procWeb = startProcess(web, workingDir = tmpDir, args = [$port],
+                               options = {poUsePath})
+    defer:
+      procWeb.terminate()
+      discard procWeb.waitForExit(5000)
+      procWeb.close()
+    var status = 0
+    for attempt in 1 .. 50:
+      try:
+        (status, _) = request("GET", "/")
+        break
+      except OSError:
+        sleep(40)
+    check status == 200
+    let h = [("X-Prompt", "1")]
+    let pedido = "faca um Uno 94 rapido"
+    # Seguranca local: 403 com erro generico em JSON (sem revelar
+    # qual checagem falhou), nao corpo vazio.
+    let (c403, b403) = request("POST", "/refinar", pedido)
+    check c403 == 403
+    check "Acesso negado" in parseJson(b403)["erro"].getStr()
+    # Metodo errado em rota conhecida: 405 com erro; rota
+    # desconhecida: 404 com erro (antes: 404 vazio pros dois).
+    let (cPut, bPut) = request("PUT", "/refinar", pedido, h)
+    check cPut == 405
+    check "POST" in parseJson(bPut)["erro"].getStr()
+    check request("POST", "/", pedido, h).code == 405
+    check request("GET", "/melhorar").code == 405
+    let (c404, b404) = request("POST", "/nada", pedido, h)
+    check c404 == 404
+    check "/nada" in parseJson(b404)["erro"].getStr()
+    # Query hostil do /melhorar: desconhecido, duplicado, sem '='
+    # e mercado fora do formato sao 400; formato valido passa.
+    for rota in ["/melhorar?pesquisa=0&turbo=1",
+                 "/melhorar?pesquisa=0&max=5&max=0",
+                 "/melhorar?pesquisa=0&max",
+                 "/melhorar?pesquisa=0&mercado=--",
+                 "/melhorar?pesquisa=0&mercado=a-",
+                 "/melhorar?pesquisa=0&mercado=abcdefghij"]:
+      let (c, b) = request("POST", rota, pedido, h)
+      check c == 400
+      check parseJson(b)["erro"].getStr().len > 0
+    check request("POST", "/melhorar?pesquisa=0&mercado=pt",
+                  pedido, h).code == 200
+    check request("POST", "/melhorar?pesquisa=0&mercado=zh-Hans",
+                  pedido, h).code == 200
+    # Corpo grande dentro do limite novo (200 KB): 200, nao corte.
+    check request("POST", "/refinar", repeat("a ", 100_000), h).code == 200
+    # Acima do limite util, enviado inteiro: 413 com erro em JSON,
+    # nao conexao cortada sem resposta.
+    let (c413, b413) = request("POST", "/refinar",
+                               repeat("a", 2_000_000), h)
+    check c413 == 413
+    check "grande demais" in parseJson(b413)["erro"].getStr()
+    check request("POST", "/refinar",
+                  repeat("a", 17_000_000), h).code == 413
+    # Acima do teto de leitura: 413 (so cabecalho, sem mandar o corpo).
+    block:
+      let sock = newSocket()
+      defer: sock.close()
+      sock.connect("127.0.0.1", Port(port), timeout = 3000)
+      sock.send("POST /refinar HTTP/1.1\r\nHost: 127.0.0.1:" & $port &
+                "\r\nContent-Length: 513000000\r\nX-Prompt: 1\r\n" &
+                "Connection: close\r\n\r\n")
+      var resp = ""
+      var buf = newString(4096)
+      while true:
+        let n = sock.recv(buf, buf.len, timeout = 3000)
+        if n <= 0: break
+        resp.add(buf[0 ..< n])
+      check resp.startsWith("HTTP/1.1 413")
+    # /otimizar com a web isolada (sem avaliar_prompt ao lado):
+    # pedido invalido e 400 do pedido, nao 500 do servidor; pedido
+    # valido sem o binario irmao e 500 dizendo o que falta.
+    let isolado = tmpDir / "web-isolada-ciclo26"
+    createDir(isolado)
+    let webIso = isolado / ("web" & splitFile(web).ext)
+    copyFile(web, webIso)
+    setFilePermissions(webIso, {fpUserExec, fpUserRead, fpUserWrite})
+    let probe2 = newSocket()
+    probe2.bindAddr(Port(0), "127.0.0.1")
+    let portIso = int(probe2.getLocalAddr()[1])
+    probe2.close()
+    let procIso = startProcess(webIso, workingDir = isolado,
+                               args = [$portIso], options = {poUsePath})
+    defer:
+      procIso.terminate()
+      discard procIso.waitForExit(5000)
+      procIso.close()
+    port = portIso
+    status = 0
+    for attempt in 1 .. 50:
+      try:
+        (status, _) = request("GET", "/")
+        break
+      except OSError:
+        sleep(40)
+    check status == 200
+    check request("POST", "/otimizar", "", h).code == 400
+    check request("POST", "/otimizar", "   ", h).code == 400
+    check request("POST", "/otimizar", "\xff\xfe", h).code == 400
+    let (c500, b500) = request("POST", "/otimizar",
+                               "Faca algo robusto.", h)
+    check c500 == 500
+    check "avaliar_prompt" in parseJson(b500)["erro"].getStr()
+    echo "HTTP robustez OK"
 
   test "tempos e tamanho dos binarios":
     var timesMs: seq[float] = @[]

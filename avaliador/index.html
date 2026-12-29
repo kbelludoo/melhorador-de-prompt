@@ -37,12 +37,12 @@ input.oninput=()=>{
  version++
  const n=new TextEncoder().encode(input.value).length
  el('size').textContent=n+' bytes'
- run.disabled=!input.value.trim()||n>65536
+ run.disabled=!input.value.trim()||n>1000000
  el('save').disabled=improve.disabled=run.disabled
  copy.disabled=true
  copy.textContent='Copiar'
  result.value=el('before').textContent=el('after').textContent=el('change').textContent=''
- info.textContent=n>65536?'Limite de 65.536 bytes excedido.':'Confira as pendências após refinar.'
+ info.textContent=n>1000000?'Limite de 1.000.000 de bytes da web local excedido; para texto maior, use a CLI com arquivo.':'Confira as pendências após refinar.'
 }
 el('sample').onclick=()=>{input.value='Por favor, quero que você crie uma API rápida para consultar pedidos.\nLatência <= 100 ms\nNão usar serviços externos.';input.oninput()}
 el('sample-short').onclick=()=>{input.value='faça um Uno 94 rápido';input.oninput()}
@@ -58,9 +58,10 @@ async function processPrompt(route){
  copy.textContent='Copiar'
  try{
   const r=await fetch(route,{method:'POST',headers:{'X-Prompt':'1'},body:input.value})
-  const d=await r.json()
+  const texto=await r.text()
+  let d=null;try{d=JSON.parse(texto)}catch{}
   if(current!==version)return
-  if(!r.ok)throw Error(d.erro)
+  if(!r.ok)throw Error((d&&d.erro)||('HTTP '+r.status+(texto?': '+texto.slice(0,120):'')))
   if(improving){
    result.value=d.molde
    el('after').textContent=d.nota+'/100'

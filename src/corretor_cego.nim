@@ -28,7 +28,7 @@
 ## preenche o refinamento e o agente/humano seguindo o protocolo; a CLI
 ## gera o molde, pontua, monta o pacote cego e registra os vereditos.
 
-import std/[os, strutils, json, strformat]
+import std/[os, strutils, json, strformat, unicode]
 import ../avaliador/avaliar_prompt
 import ../avaliador/montar_pacote_cego
 import ../avaliador/pesquisa
@@ -59,6 +59,7 @@ Uso:
                        [--pesquisa "<consulta>"] [--nivel rapida|profunda] [--sem-cache-fontes] [--timeout-pesquisa 45]
   corretor-cego record --pedido X --evidencia Y --rodada N --veredito "..."
                        [--cache-db vereditos.jsonl] [--rodadas trabalho/rodadas.md] [--audit-key CHAVE]
+                       [--max-evidencia 4096 | --evidencia-max 4096]
                        [--pesquisa "<consulta>"] [--nivel rapida|profunda] [--sem-cache-fontes] [--timeout-pesquisa 45]
   corretor-cego pesquisa "<consulta>" [--max 5] [--json] [--nivel rapida|profunda] [--mercado en-US] [--out fontes.md] [--timeout-pesquisa 45]
   corretor-cego next [--rodadas trabalho/rodadas.md]
@@ -91,8 +92,21 @@ nenhuma fonte trouxer a frase, 1 busca complementar especifica
 cache proprio; sem achar, o fato generico fica marcado como
 referencia com o limite registrado, sem inventar.
 
+Opcao desconhecida (typo tipo --outt), argumento a mais e numero
+fora da faixa (--min 0..100, --max >= 1) sao erro exit 1 com a
+opcao nomeada, nunca ignorados em silencio. Pedido vazio, so
+espacos ou fora de UTF-8 no prompt/melhorar tambem e erro exit 1.
+--out grava de forma atomica (temporario + rename): pasta
+somente-leitura ou --out que e diretorio e erro exit 1 nomeando
+o --out, sem destruir o arquivo anterior. Duas CLI/web ao mesmo
+tempo no mesmo cache de fontes nao corrompem o cache, e dois
+record na mesma chave gravam um veredito so (trava entre
+processos; --rodadas invalido falha antes de gravar o veredito).
+
 Codigos de saida: 0 ok/aprovado, 1 erro ou reprovado, 2 Gate 0 falhou,
-3 veredito ja existia no cache local (bundle nao precisa re-auditar)."""
+3 veredito ja existia no cache local (bundle nao precisa re-auditar),
+141 a saida nao chegou inteira (pipe fechado pelo consumidor, ex.:
+`| head`; o trabalho ja gravado em arquivo nao e desfeito)."""
 
 type Opcoes = object
   pos: seq[string]
@@ -117,7 +131,9 @@ proc parseOpcoes(args: seq[string]): Opcoes =
         result.flags.add(corpo)
       else:
         if i + 1 >= args.len:
-          raise newException(ValueError, "Faltou valor para --" & corpo)
+          raise newException(ValueError, "Faltou valor para --" &
+            corpo & " (ou opcao desconhecida; veja: " &
+            "corretor-cego --help)")
         result.pares.add((corpo, args[i + 1]))
         inc i
     else:
@@ -128,6 +144,90 @@ proc opt(o: Opcoes; nome: string; padrao = ""): string =
   for (k, v) in o.pares:
     if k == nome: return v
   return padrao
+
+proc validarComando(comando: string; o: Opcoes) =
+  ## Opcao desconhecida (typo tipo --outt/--gatee) e argumento
+  ## posicional a mais sao erro claro exit 1, nunca ignorados em
+  ## silencio: ignorar --gatee pass pulava o Gate 0 e --outt x.md
+  ## saia 0 sem gravar arquivo nenhum. A lista e a do --help de
+  ## cada comando (--mercado/--max tambem valem em bundle/record,
+  ## onde a pesquisa os usa; --profundo e o alias antigo de
+  ## --nivel profunda). Flag booleana com valor (--json=1) cai
+  ## aqui tambem: nao e par conhecido do comando.
+  let pesquisaPares = @["pesquisa", "nivel", "mercado", "max",
+                        "timeout-pesquisa"]
+  let pesquisaFlags = @["sem-cache-fontes", "profundo"]
+  var pares: seq[string]
+  var flags: seq[string]
+  var maxPos = high(int)  # prompt/melhorar/pesquisa juntam o texto
+  case comando
+  of "prompt":
+    pares = @["out"] & pesquisaPares
+    flags = @["pesquisa"] & pesquisaFlags
+  of "melhorar":
+    pares = @["out", "nivel", "mercado", "max", "timeout-pesquisa"]
+    flags = pesquisaFlags
+  of "check":
+    pares = @["min"] & pesquisaPares
+    flags = @["json", "explain", "pesquisa"] & pesquisaFlags
+    maxPos = 1
+  of "refine", "refinar":
+    pares = @["out"] & pesquisaPares
+    flags = @["json", "pesquisa"] & pesquisaFlags
+    maxPos = 1
+  of "bundle":
+    pares = @["pedido", "evidencia", "rodada", "out", "gate",
+              "cache-db", "max-evidencia", "evidencia-max"] &
+            pesquisaPares
+    flags = @["json-stats"] & pesquisaFlags
+    maxPos = 0
+  of "record":
+    # --max-evidencia/--evidencia-max valem aqui tambem: a chave
+    # do record tem que ser a do bundle com o mesmo limite.
+    pares = @["pedido", "evidencia", "rodada", "veredito",
+              "cache-db", "rodadas", "audit-key",
+              "max-evidencia", "evidencia-max"] & pesquisaPares
+    flags = pesquisaFlags
+    maxPos = 0
+  of "pesquisa":
+    pares = @["max", "nivel", "mercado", "out", "timeout-pesquisa"]
+    flags = @["json"] & pesquisaFlags
+    maxPos = high(int)
+  of "next", "status":
+    pares = @["rodadas"]
+    maxPos = 0
+  else:
+    return
+  for (k, _) in o.pares:
+    if k notin pares:
+      raise newException(ValueError, "opcao desconhecida para '" &
+        comando & "': --" & k & " (veja: corretor-cego --help)")
+  for f in o.flags:
+    if f notin flags:
+      raise newException(ValueError, "opcao desconhecida para '" &
+        comando & "': --" & f & " (veja: corretor-cego --help)")
+  if o.pos.len > maxPos:
+    raise newException(ValueError, "argumento a mais para '" &
+      comando & "': '" & o.pos[maxPos] &
+      "' (veja: corretor-cego --help)")
+
+proc inteiroOpcao(o: Opcoes; nome, padrao: string;
+                  minimo, maximo: int): int =
+  ## Numero de opcao com mensagem clara e faixa: antes --min abc
+  ## saia "invalid integer: abc" e --min 101/-5 era aceito calado.
+  ## maximo < 0 = sem teto (so o minimo vale).
+  let faixa = if maximo < 0: ">= " & $minimo
+              else: "entre " & $minimo & " e " & $maximo
+  let bruto = o.opt(nome, padrao)
+  try:
+    result = parseInt(bruto)
+  except ValueError:
+    raise newException(ValueError, "--" & nome &
+      " deve ser um inteiro " & faixa &
+      "; recebido: '" & bruto & "'")
+  if result < minimo or (maximo >= 0 and result > maximo):
+    raise newException(ValueError, "--" & nome &
+      " deve ficar " & faixa & "; recebido: " & $result)
 
 proc imprimirAvaliacao(res: AvaliacaoResult) =
   echo "Arquivo: ", res.arquivo
@@ -147,9 +247,14 @@ proc validarOpcoesPesquisa(o: Opcoes):
 
 proc cmdPrompt(o: Opcoes): int =
   if o.pos.len == 0:
-    stderr.writeLine("Erro: informe o pedido. Uso: corretor-cego prompt \"<pedido>\" [--out arquivo] [--pesquisa]")
+    escreverErro("Erro: informe o pedido. Uso: corretor-cego prompt \"<pedido>\" [--out arquivo] [--pesquisa]")
     return 1
   let pedido = o.pos.join(" ")
+  if pedido.strip().len == 0 or validateUtf8(pedido) != -1:
+    # Igual ao melhorar/refine: pedido vazio, so espacos ou fora
+    # de UTF-8 e erro exit 1, nao molde com VISAO vazia exit 0.
+    escreverErro("Erro: Informe um pedido curto em UTF-8.")
+    return 1
   var texto = templateRefinado(pedido)
   # Pedido curto ("faca um Uno 94"): --pesquisa procura o assunto e
   # anexa as fontes como referencia p/ parametrizar metricas, sem o
@@ -159,15 +264,15 @@ proc cmdPrompt(o: Opcoes): int =
   if querPesquisa:
     let consulta = if o.opt("pesquisa").len > 0: o.opt("pesquisa")
                    else: limparConsulta(pedido)
-    stderr.writeLine("Consulta de pesquisa: " & consulta)
+    escreverErro("Consulta de pesquisa: " & consulta)
     try:
       discard validarOpcoesPesquisa(o)
     except ValueError as e:
-      stderr.writeLine("Erro: " & e.msg)
+      escreverErro("Erro: " & e.msg)
       return 1
     if not temAssuntoConsulta(consulta):
       # Consulta vazia/so stopwords: nao busca lixo, molde segue.
-      stderr.writeLine("Aviso: consulta de pesquisa sem assunto " &
+      escreverErro("Aviso: consulta de pesquisa sem assunto " &
         "(vazia ou so stopwords): '" & consulta.strip() &
         "'; molde gerado sem referencias (use " &
         "--pesquisa \"<assunto>\")")
@@ -178,29 +283,31 @@ proc cmdPrompt(o: Opcoes): int =
         if fontes.len == 0:
           # Sem fonte do assunto, o molde sai sem referencia e com
           # aviso: melhor que fato errado ou perder o pedido.
-          stderr.writeLine("Aviso: nenhuma fonte do assunto para: " &
+          escreverErro("Aviso: nenhuma fonte do assunto para: " &
             consulta & " (molde gerado sem referencias; tente " &
             "--pesquisa \"<consulta>\" ou --mercado pt-BR)")
         else:
           texto = comFontesReferencia(texto, consulta, fontes)
       except ValueError as e:
         # --nivel/--max/--timeout-pesquisa invalido continua erro.
-        stderr.writeLine("Erro: " & e.msg)
+        escreverErro("Erro: " & e.msg)
         return 1
       except CatchableError as e:
         # Sem rede/fonte inacessivel: aviso e molde entregue,
         # igual check/refine (antes o prompt perdia o molde).
-        stderr.writeLine("Aviso: pesquisa nao respondeu (" & e.msg &
+        escreverErro("Aviso: pesquisa nao respondeu (" & e.msg &
           "); molde gerado sem referencias")
   let dicas = formatarDicas(dicasTermosVagos(pedido))
   let outPath = o.opt("out")
   if outPath.len > 0:
-    if parentDir(outPath).len > 0: createDir(parentDir(outPath))
-    writeFile(outPath, texto)
-    let res = evaluatePrompt(outPath)
+    gravarArquivoAtomico(outPath, texto, "--out")
+    # Pontua o texto gravado, sem reler o arquivo: outra CLI pode
+    # trocar o --out entre gravar e reler, e a nota sairia do
+    # arquivo alheio.
+    let res = evaluateText(texto, outPath)
     echo "Template gerado: ", outPath
     echo "Preencha os trechos <...> e rode: corretor-cego check ", outPath
-    stderr.writeLine("Nota do molde ainda sem preencher: " & $res.nota &
+    escreverErro("Nota do molde ainda sem preencher: " & $res.nota &
                      "/100 (sobe conforme as secoes ganham conteudo e metricas)")
     if dicas.len > 0: echo dicas
   else:
@@ -214,9 +321,8 @@ proc querPesquisa(o: Opcoes): bool =
 proc buscarFontesAssunto(o: Opcoes, consulta: string):
     tuple[fontes: seq[Fonte], aviso: string] =
   ## Opcoes da CLI -> nucleo compartilhado (melhorar.nim, mesmo da
-  ## web). --nivel/--timeout-pesquisa invalido: erro antes de
-  ## olhar o assunto, como sempre; --max nao numerico: erro do
-  ## nucleo quando ha assunto p/ buscar.
+  ## web). --nivel/--timeout-pesquisa/--max invalido: erro antes
+  ## de olhar o assunto, como sempre.
   let (profundo, timeoutSeg) = validarOpcoesPesquisa(o)
   melhorar.buscarFontesAssunto(consulta, profundo,
     o.opt("mercado", "en-US"), o.opt("max", "5"),
@@ -232,13 +338,13 @@ proc cmdMelhorar(o: Opcoes): int =
   ## Sem rede/sem fonte: molde com aviso, exit 0. --nivel/
   ## --timeout-pesquisa invalido: erro exit 1, sem molde.
   if o.pos.len == 0:
-    stderr.writeLine("Erro: informe o pedido. Uso: corretor-cego melhorar \"<pedido curto>\" [--nivel rapida|profunda] [--out arquivo] [--mercado en-US] [--max 5] [--sem-cache-fontes] [--timeout-pesquisa N]")
+    escreverErro("Erro: informe o pedido. Uso: corretor-cego melhorar \"<pedido curto>\" [--nivel rapida|profunda] [--out arquivo] [--mercado en-US] [--max 5] [--sem-cache-fontes] [--timeout-pesquisa N]")
     return 1
   let pedido = o.pos.join(" ")
   # Assunto sem verbo nem adjetivo vago ("faca um Uno 94 rapido"
   # pesquisa "Uno 94"; "rapido" vira dica de metrica, nao busca).
   # Nucleo compartilhado com a web (melhorar.nim).
-  stderr.writeLine("Consulta de pesquisa: " &
+  escreverErro("Consulta de pesquisa: " &
                    consultaDoPedidoCurto(pedido))
   var r: ResultadoMelhorar
   try:
@@ -248,7 +354,7 @@ proc cmdMelhorar(o: Opcoes): int =
                        usarCache = "sem-cache-fontes" notin o.flags,
                        timeoutSeg = timeoutSeg)
   except ValueError as e:
-    stderr.writeLine("Erro: " & e.msg)
+    escreverErro("Erro: " & e.msg)
     return 1
   let texto = r.molde
   let fontes = r.fontes
@@ -280,8 +386,7 @@ proc cmdMelhorar(o: Opcoes): int =
     "corretor-cego check <arquivo> (meta: nota >= 80, 0 graves)\n")
   let outPath = o.opt("out")
   if outPath.len > 0:
-    if parentDir(outPath).len > 0: createDir(parentDir(outPath))
-    writeFile(outPath, texto)
+    gravarArquivoAtomico(outPath, texto, "--out")
     echo "Template gerado: ", outPath
     if dicas.len > 0: echo dicas
     echo resumo
@@ -293,9 +398,9 @@ proc cmdMelhorar(o: Opcoes): int =
 
 proc cmdCheck(o: Opcoes): int =
   if o.pos.len == 0 or (o.pos[0] != "-" and not fileExists(o.pos[0])):
-    stderr.writeLine("Erro: informe um arquivo existente ou - para stdin. Uso: corretor-cego check <arquivo|-> [--json] [--min N] [--explain] [--pesquisa]")
+    escreverErro("Erro: informe um arquivo existente ou - para stdin. Uso: corretor-cego check <arquivo|-> [--json] [--min N] [--explain] [--pesquisa]")
     return 1
-  let minNota = parseInt(o.opt("min", "80"))
+  let minNota = inteiroOpcao(o, "min", "80", 0, 100)
   let texto = if o.pos[0] == "-": stdin.readAll()
               else: readFile(o.pos[0])
   let res = evaluateText(texto,
@@ -311,7 +416,7 @@ proc cmdCheck(o: Opcoes): int =
     try:
       (fontes, aviso) = buscarFontesAssunto(o, consulta)
     except ValueError as e:
-      stderr.writeLine("Erro: " & e.msg)
+      escreverErro("Erro: " & e.msg)
       return 1
   if "json" in o.flags:
     var j = report(res)
@@ -355,7 +460,7 @@ proc cmdRefine(o: Opcoes): int =
   ## refinado sem pesquisa. Sem fonte/sem rede: aviso no stderr
   ## (stdout e o documento) e exit normal (0, ou 2 com conflito).
   if o.pos.len == 0 or (o.pos[0] != "-" and not fileExists(o.pos[0])):
-    stderr.writeLine("Erro: informe um arquivo existente ou - para stdin. Uso: corretor-cego refine <arquivo|-> [--out arquivo] [--json] [--pesquisa]")
+    escreverErro("Erro: informe um arquivo existente ou - para stdin. Uso: corretor-cego refine <arquivo|-> [--out arquivo] [--json] [--pesquisa]")
     return 1
   let texto = if o.pos[0] == "-": stdin.readAll()
               else: readFile(o.pos[0])
@@ -363,7 +468,7 @@ proc cmdRefine(o: Opcoes): int =
   try:
     data = refine(texto)
   except ValueError as e:
-    stderr.writeLine("Erro: " & e.msg)
+    escreverErro("Erro: " & e.msg)
     return 1
   var refinado = data["refinado"].getStr()
   if querPesquisa(o):
@@ -381,7 +486,7 @@ proc cmdRefine(o: Opcoes): int =
       try:
         (fontes, aviso) = buscarFontesAssunto(o, consulta)
       except ValueError as e:
-        stderr.writeLine("Erro: " & e.msg)
+        escreverErro("Erro: " & e.msg)
         return 1
       if fontes.len > 0:
         refinado = comFontesReferencia(refinado, consulta, fontes)
@@ -394,11 +499,10 @@ proc cmdRefine(o: Opcoes): int =
     data["fontes"] = fontesJson(consulta, fontes)["fontes"]
     if aviso.len > 0:
       data["aviso_pesquisa"] = %aviso
-      if "json" notin o.flags: stderr.writeLine(aviso)
+      if "json" notin o.flags: escreverErro(aviso)
   let outPath = o.opt("out")
   if outPath.len > 0:
-    if parentDir(outPath).len > 0: createDir(parentDir(outPath))
-    writeFile(outPath, refinado)
+    gravarArquivoAtomico(outPath, refinado, "--out")
   if "json" in o.flags:
     echo $data
   elif outPath.len > 0:
@@ -413,19 +517,20 @@ proc cmdRefine(o: Opcoes): int =
     echo refinado
   if "json" notin o.flags:  # no JSON, conflitos/pendencias ja vao dentro
     for item in data["conflitos"]:
-      stderr.writeLine("Conflito: " & item.getStr())
+      escreverErro("Conflito: " & item.getStr())
     for item in data["pendencias"]:
-      stderr.writeLine("Pendencia: " & item.getStr())
+      escreverErro("Pendencia: " & item.getStr())
   return if data["conflitos"].len > 0: 2 else: 0
 
 proc pacoteDasOpcoes(o: Opcoes): PacoteResult =
   # --evidencia-max e alias de --max-evidencia (padrao 4096); se os
   # dois vierem, --evidencia-max vence. Cortou: o pacote avisa os
   # bytes cortados e a audit_key muda (hash do que o critico ve).
+  let nomeLimite = if o.opt("evidencia-max").len > 0: "evidencia-max"
+                   else: "max-evidencia"
   montarPacote(o.opt("pedido"), o.opt("evidencia"),
-               parseInt(o.opt("rodada", "0")),
-               parseInt(o.opt("evidencia-max",
-                              o.opt("max-evidencia", "4096"))))
+               inteiroOpcao(o, "rodada", "0", 1, -1),
+               inteiroOpcao(o, nomeLimite, "4096", 128, -1))
 
 proc nivelProfundo(o: Opcoes): tuple[ok, profundo: bool] =
   ## --nivel rapida|profunda (padrao rapida); --profundo e alias antigo.
@@ -462,17 +567,19 @@ proc fontesDasOpcoes(o: Opcoes, consulta: string): seq[Fonte] =
   ## Fontes com cache TTL e teto total de espera; levanta
   ## ValueError se --nivel/--timeout-pesquisa/consulta invalidos.
   let (profundo, timeoutSeg) = validarOpcoesPesquisa(o)
-  obterFontes(consulta, parseInt(o.opt("max", "5")), o.opt("mercado", "en-US"),
+  # --max 0/-3 antes gastava rede e saia "nenhum resultado".
+  let maximo = inteiroOpcao(o, "max", "5", 1, -1)
+  obterFontes(consulta, maximo, o.opt("mercado", "en-US"),
               profundo, usarCache = "sem-cache-fontes" notin o.flags,
               timeoutSeg = timeoutSeg)
 
 proc cmdBundle(o: Opcoes): int =
   let gate = o.opt("gate", "pass").toLowerAscii()
   if gate notin ["pass", "fail"]:
-    stderr.writeLine("Erro: --gate deve ser 'pass' ou 'fail'")
+    escreverErro("Erro: --gate deve ser 'pass' ou 'fail'")
     return 1
   if gate == "fail":
-    stderr.writeLine("GATE_FAIL: corrija falhas deterministicas antes de acionar o critico cego.")
+    escreverErro("GATE_FAIL: corrija falhas deterministicas antes de acionar o critico cego.")
     return 2
   let pacote = pacoteDasOpcoes(o)
   var documento = pacote.fullDoc
@@ -482,11 +589,11 @@ proc cmdBundle(o: Opcoes): int =
     try:
       let fontes = fontesDasOpcoes(o, consulta)
       if fontes.len == 0:
-        stderr.writeLine("Erro: nenhum resultado para: " & consulta)
+        escreverErro("Erro: nenhum resultado para: " & consulta)
         return 1
       (documento, fontesMd) = anexarFontes(documento, consulta, fontes)
     except CatchableError as e:
-      stderr.writeLine("Erro: " & e.msg)
+      escreverErro("Erro: " & e.msg)
       return 1
   # Chave de cache inclui as fontes: fontes diferentes, auditoria nova.
   let chave = chaveComFontes(pacote.auditKey, fontesMd)
@@ -505,8 +612,7 @@ proc cmdBundle(o: Opcoes): int =
     return 3
   let outPath = o.opt("out")
   if outPath.len > 0:
-    if parentDir(outPath).len > 0: createDir(parentDir(outPath))
-    writeFile(outPath, documento)
+    gravarArquivoAtomico(outPath, documento, "--out")
   if "json-stats" in o.flags:
     echo $(%*{"local_cache_hit": false, "audit_key": chave,
               "prefix_sha1": pacote.prefixSha1,
@@ -521,18 +627,18 @@ proc cmdBundle(o: Opcoes): int =
   elif outPath.len > 0:
     echo &"Pacote cego gerado: {outPath} | audit_key={chave} | prefix_bytes={pacote.prefixBytes} (~{pacote.prefixTokensEst} tokens, cache_eligible={pacote.cacheEligible}) | total_bytes={pacote.totalBytes}"
     if pacote.evidenciaCortados > 0:
-      stderr.writeLine(&"Aviso: evidencia truncada: cortados {pacote.evidenciaCortados} de {pacote.evidenciaBytes} bytes (limite {pacote.evidenciaMax}); aumente --max-evidencia/--evidencia-max para incluir o fim.")
+      escreverErro(&"Aviso: evidencia truncada: cortados {pacote.evidenciaCortados} de {pacote.evidenciaBytes} bytes (limite {pacote.evidenciaMax}); aumente --max-evidencia/--evidencia-max para incluir o fim.")
   else:
     echo documento
   return 0
 
 proc cmdPesquisa(o: Opcoes): int =
   if o.pos.len == 0:
-    stderr.writeLine("Erro: informe a consulta. Uso: corretor-cego pesquisa \"<consulta>\" [--max N] [--json] [--out arquivo]")
+    escreverErro("Erro: informe a consulta. Uso: corretor-cego pesquisa \"<consulta>\" [--max N] [--json] [--out arquivo]")
     return 1
   let consulta = o.pos.join(" ")
   if not temAssuntoConsulta(consulta):
-    stderr.writeLine("Erro: consulta de pesquisa sem assunto (vazia " &
+    escreverErro("Erro: consulta de pesquisa sem assunto (vazia " &
       "ou so stopwords): '" & consulta.strip() &
       "'. Informe o assunto, ex.: corretor-cego pesquisa " &
       "\"bicicleta aro 29\"")
@@ -541,17 +647,16 @@ proc cmdPesquisa(o: Opcoes): int =
   try:
     fontes = fontesDasOpcoes(o, consulta)
   except CatchableError as e:
-    stderr.writeLine("Erro: " & e.msg)
+    escreverErro("Erro: " & e.msg)
     return 1
   if fontes.len == 0:
-    stderr.writeLine("Erro: nenhum resultado para: " & consulta)
+    escreverErro("Erro: nenhum resultado para: " & consulta)
     return 1
   let texto = if "json" in o.flags: $fontesJson(consulta, fontes)
               else: formatarMarkdown(consulta, fontes)
   let outPath = o.opt("out")
   if outPath.len > 0:
-    if parentDir(outPath).len > 0: createDir(parentDir(outPath))
-    writeFile(outPath, texto)
+    gravarArquivoAtomico(outPath, texto, "--out")
     echo "Fontes salvas: ", outPath, " (", fontes.len, " resultados)"
   else:
     echo texto
@@ -560,7 +665,7 @@ proc cmdPesquisa(o: Opcoes): int =
 proc cmdRecord(o: Opcoes): int =
   let veredito = o.opt("veredito")
   if veredito.strip().len == 0:
-    stderr.writeLine("Erro: --veredito nao pode ser vazio")
+    escreverErro("Erro: --veredito nao pode ser vazio")
     return 1
   let pacote = pacoteDasOpcoes(o)
   let cacheDb = o.opt("cache-db", "trabalho" / "cache-vereditos.jsonl")
@@ -572,25 +677,61 @@ proc cmdRecord(o: Opcoes): int =
     try:
       let fontes = fontesDasOpcoes(o, o.opt("pesquisa"))
       if fontes.len == 0:
-        stderr.writeLine("Erro: nenhum resultado para: " & o.opt("pesquisa"))
+        escreverErro("Erro: nenhum resultado para: " & o.opt("pesquisa"))
         return 1
       let (_, fontesMd) = anexarFontes(pacote.fullDoc, o.opt("pesquisa"), fontes)
       chave = chaveComFontes(pacote.auditKey, fontesMd)
     except CatchableError as e:
-      stderr.writeLine("Erro: " & e.msg)
+      escreverErro("Erro: " & e.msg)
       return 1
   elif o.opt("audit-key").len == 0:
-    stderr.writeLine("Aviso: sem --audit-key nem --pesquisa, gravando na chave do pacote puro. " &
+    escreverErro("Aviso: sem --audit-key nem --pesquisa, gravando na chave do pacote puro. " &
       "Se o bundle usou --pesquisa, repita --pesquisa/--nivel aqui ou passe --audit-key.")
-  let gravou = registrarVereditoChave(cacheDb, chave, pacote.prefixSha1,
-                                      veredito)
   let rodadas = o.opt("rodadas", "trabalho" / "rodadas.md")
-  if parentDir(rodadas).len > 0: createDir(parentDir(rodadas))
-  if not fileExists(rodadas):
-    writeFile(rodadas, "# Rodadas do critico cego\n\n| Rodada | Veredito | Chave |\n|---|---|---|\n")
-  let f = open(rodadas, fmAppend)
-  f.writeLine(&"| Rodada {o.opt(\"rodada\")} | {veredito} | {chave} |")
-  f.close()
+  # Prepara/valida o --rodadas ANTES de gravar o veredito: antes,
+  # --rodadas em pasta somente-leitura gravava o veredito, saia
+  # exit 1 com "cannot open" cru e o usuario achava que nada
+  # tinha sido gravado (o bundle seguinte dava cache hit).
+  # Cabecalho e anotacao rodam sob trava: dois record ao mesmo
+  # tempo nao truncam o cabecalho um do outro nem entrelacam a
+  # linha da rodada.
+  try:
+    let trava = adquirirTravaArquivo(rodadas)
+    try:
+      if not fileExists(rodadas) or getFileSize(rodadas) == 0:
+        writeFile(rodadas, "# Rodadas do critico cego\n\n| Rodada | Veredito | Chave |\n|---|---|---|\n")
+      else:
+        # Confere que da p/ anexar sem anexar nada ainda.
+        let f = open(rodadas, fmAppend)
+        f.close()
+    finally:
+      liberarTravaArquivo(trava)
+  except CatchableError as e:
+    escreverErro("Erro: nao consegui preparar --rodadas '" &
+      rodadas & "' (veredito NAO gravado): " & e.msg)
+    return 1
+  var gravou: bool
+  try:
+    gravou = registrarVereditoChave(cacheDb, chave,
+                                    pacote.prefixSha1, veredito)
+  except CatchableError as e:
+    escreverErro("Erro: nao consegui gravar --cache-db '" &
+      cacheDb & "' (veredito NAO gravado): " & e.msg)
+    return 1
+  try:
+    let trava = adquirirTravaArquivo(rodadas)
+    try:
+      let f = open(rodadas, fmAppend)
+      defer: f.close()
+      f.writeLine(&"| Rodada {o.opt(\"rodada\")} | {veredito} | {chave} |")
+      f.flushFile()
+    finally:
+      liberarTravaArquivo(trava)
+  except CatchableError as e:
+    escreverErro("Erro: veredito gravado em --cache-db '" &
+      cacheDb & "', mas nao consegui anotar a rodada em " &
+      "--rodadas '" & rodadas & "': " & e.msg)
+    return 1
   echo if gravou: "Veredito registrado: " & veredito
        else: "Veredito ja existia no cache; rodada anotada em " & rodadas
   return 0
@@ -606,7 +747,7 @@ proc cmdNext(o: Opcoes): int =
   let rodadas = o.opt("rodadas", "trabalho" / "rodadas.md")
   let proxima = linhasRodadas(rodadas).len + 1
   echo proxima
-  stderr.writeLine("Proxima rodada: " & $proxima &
+  escreverErro("Proxima rodada: " & $proxima &
     " — monte o pacote com: corretor-cego bundle --pedido <pedido> --evidencia <evidencia> --rodada " & $proxima)
   return 0
 
@@ -631,12 +772,23 @@ when isMainModule:
   let args = argumentosUtf8()
   if args.len == 0 or args[0] in ["--help", "-h", "help"]:
     ajuda()
-    quit(0)
+    sairCli(0)
   if args[0] in ["--version", "-v", "version"]:
     echo "corretor-cego ", Versao
-    quit(0)
+    sairCli(0)
   try:
     let o = parseOpcoes(args[1 .. ^1])
+    validarComando(args[0], o)
+    if args[0] in ["prompt", "melhorar", "check", "refine",
+                   "refinar", "bundle", "record", "pesquisa"] and
+       (o.opt("nivel").len > 0 or
+        o.opt("timeout-pesquisa").len > 0 or
+        o.opt("max").len > 0):
+      # Opcao de pesquisa presente com valor invalido e erro
+      # mesmo sem --pesquisa: antes prompt/check --nivel invalido
+      # saia 0 calado (critico cego do ciclo 25, rodada 1).
+      discard validarOpcoesPesquisa(o)
+      discard inteiroOpcao(o, "max", "5", 1, -1)
     let codigo = case args[0]
       of "prompt": cmdPrompt(o)
       of "melhorar": cmdMelhorar(o)
@@ -648,10 +800,10 @@ when isMainModule:
       of "next": cmdNext(o)
       of "status": cmdStatus(o)
       else:
-        stderr.writeLine("Erro: comando desconhecido: " & args[0])
+        escreverErro("Erro: comando desconhecido: " & args[0])
         ajuda()
         1
-    quit(codigo)
+    sairCli(codigo)
   except CatchableError as e:
-    stderr.writeLine("Erro: " & e.msg)
-    quit(1)
+    escreverErro("Erro: " & e.msg)
+    sairCli(1)
