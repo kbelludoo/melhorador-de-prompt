@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `prompt "<pedido>" --pesquisa` pre-preenche ESCOPO/CENA com um fato citado por fonte (trecho, titulo e URL) em linhas `# Referencia a confirmar (nao e requisito)`, que o avaliador ignora: molde com e sem pesquisa pontua igual (37 = 37, metricas ancoradas 1 = 1, placeholders 9 = 9 no pedido curto medido). Confirmar o fato e reescrever sem o prefixo e o que faz a secao pontuar.
 - `prompt "<pedido curto>" --pesquisa [--nivel rapida|profunda]` procura o assunto e anexa as fontes ao molde como referencia (nao requisito), junto das dicas de metrica dos termos vagos; sem valor, a consulta e o proprio pedido. Reusa cache de fontes TTL 6h.
 
 - Medicao dos roteiros do caso 07 nos 3 pares (criterios plenos: vago 8/24, refinado 20/24; cena do preco apertada nos 3 refinados) e relatorio consolidado das 3 horas em `casos/TRES-HORAS-2026-12-28.md`.

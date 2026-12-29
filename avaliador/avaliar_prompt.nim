@@ -228,7 +228,8 @@ proc relevant(text: string): string =
     let clean = strutils.strip(line, chars = {' ', '\t', '-', '*', '#'})
     if clean.startsWith("exemplo") or clean.startsWith("ignorar:") or
         clean.startsWith("descartado:") or clean.startsWith(">") or
-        clean.startsWith("sugestao (nao e requisito)"): continue
+        clean.startsWith("sugestao (nao e requisito)") or
+        clean.startsWith("referencia a confirmar (nao e requisito)"): continue
     let cut = line.find("exemplo descartado:")
     result.add(if cut < 0: line else: line[0..<cut])
     result.add '\n'

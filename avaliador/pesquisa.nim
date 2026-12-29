@@ -134,19 +134,55 @@ proc anexarFontes*(documento, consulta: string, fontes: seq[Fonte]):
   let md = formatarMarkdown(consulta, fontes)
   (documento & "\nFONTES DA INTERNET (evidencia adicional, conferir URLs)\n\n" & md, md)
 
+const PrefixoReferencia* = "# Referencia a confirmar (nao e requisito): "
+  ## Prefixo que o avaliador ignora (relevant em avaliar_prompt.nim):
+  ## fato citado ajuda a preencher, mas nao pontua nem vira requisito
+  ## ate o humano/agente confirmar e reescrever sem o prefixo.
+
+proc linhaReferencia(texto: string): string =
+  ## Uma linha so, sem <...> que vire placeholder do molde.
+  PrefixoReferencia &
+    strutils.splitWhitespace(texto).join(" ").replace("<", "(").replace(">", ")") & "\n"
+
+proc prePreencherEscopo*(documento: string, fontes: seq[Fonte]): string =
+  ## Pre-preenche ESCOPO/CENA com um fato citado por fonte (trecho,
+  ## titulo e URL), cada um na linha ignorada pelo avaliador. O
+  ## placeholder do molde continua: confirmar o fato e reescrever
+  ## sem o prefixo e o passo humano que faz a secao pontuar.
+  var fatos = ""
+  for f in fontes:
+    let fato = if f.trecho.strip().len > 0: f.trecho.strip()
+               else: f.titulo.strip()
+    var curto = fato
+    if curto.len > 240: curto = curto[0 ..< 240] & "..."
+    fatos.add(linhaReferencia(curto & " [" & f.titulo & "] " & f.url))
+  if fatos.len == 0: return documento
+  let cabecalho = "ESCOPO / CENA\n"
+  let pos = documento.find(cabecalho)
+  if pos < 0:
+    return documento & "\n" & cabecalho & fatos
+  let corte = pos + cabecalho.len
+  documento[0 ..< corte] & fatos & documento[corte .. ^1]
+
 proc anexarFontesReferencia*(documento, consulta: string,
                              fontes: seq[Fonte]): string =
   ## Pedido curto + pesquisa: anexa as fontes como referencia para
   ## parametrizar o molde (puro, testavel sem rede). Fonte nao e
   ## requisito: numero so entra no ALVO/ESCOPO citando a URL, e o que
-  ## a fonte nao disser continua pergunta, nunca invencao.
-  documento &
-    "\nREFERENCIAS PESQUISADAS (referencia, nao sao requisitos)\n" &
-    "# Use as fontes abaixo para parametrizar ALVO (P1) e ESCOPO/CENA\n" &
-    "# do pedido curto, sem pedir ao usuario o que a fonte ja responde.\n" &
-    "# Numero vindo de fonte so entra citando a URL dela; o que nenhuma\n" &
-    "# fonte disser continua <...> ou pergunta -- nao invente requisito.\n\n" &
-    formatarMarkdown(consulta, fontes)
+  ## a fonte nao disser continua pergunta, nunca invencao. Toda linha
+  ## leva o prefixo ignorado pelo avaliador: referencia nao infla nota.
+  result = documento &
+    "\n" & linhaReferencia(
+      "REFERENCIAS PESQUISADAS (referencia, nao sao requisitos)") &
+    linhaReferencia("Use as fontes abaixo para parametrizar ALVO (P1) e " &
+      "ESCOPO/CENA do pedido curto, sem pedir ao usuario o que a fonte " &
+      "ja responde.") &
+    linhaReferencia("Numero vindo de fonte so entra citando a URL dela; " &
+      "o que nenhuma fonte disser continua <...> ou pergunta -- nao " &
+      "invente requisito.")
+  for linha in formatarMarkdown(consulta, fontes).splitLines():
+    if linha.strip().len > 0:
+      result.add(linhaReferencia(linha.strip()))
 
 
 

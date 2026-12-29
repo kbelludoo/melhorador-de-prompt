@@ -242,3 +242,22 @@ suite "corretor-cego CLI":
     let r3 = run(["prompt", "faca um Uno 94", "--pesquisa",
                   "--nivel", "turbo"])
     check r3.code == 1
+    # Ciclo 11: ESCOPO pre-preenchido com fato citado, sem inflar nota.
+    let semPath = tmpDir / "molde-sem-pesquisa.md"
+    let comPath = tmpDir / "molde-com-pesquisa.md"
+    check run(["prompt", "faca um Uno 94", "--out", semPath]).code == 0
+    check run(["prompt", "faca um Uno 94", "--pesquisa",
+               "--out", comPath]).code == 0
+    let comTexto = readFile(comPath)
+    let posFato = comTexto.find(
+      "# Referencia a confirmar (nao e requisito): motor 1.0, 58 cv")
+    check posFato > comTexto.find("ESCOPO / CENA")
+    check posFato < comTexto.find("INTERFACES / CONTROLES")
+    check "https://exemplo.invalid/uno94" in comTexto
+    let semJson = parseJson(run(["check", "--json", semPath]).outp)
+    let comJson = parseJson(run(["check", "--json", comPath]).outp)
+    check comJson["nota"].getInt() == semJson["nota"].getInt()
+    check comJson["metricas_ancoradas"].getInt() ==
+          semJson["metricas_ancoradas"].getInt()
+    check comJson["placeholders_nao_preenchidos"].getInt() ==
+          semJson["placeholders_nao_preenchidos"].getInt()

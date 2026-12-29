@@ -171,7 +171,8 @@ proc cmdPrompt(o: Opcoes): int =
       if fontes.len == 0:
         stderr.writeLine("Erro: nenhum resultado para: " & consulta)
         return 1
-      texto = anexarFontesReferencia(texto, consulta, fontes)
+      texto = anexarFontesReferencia(
+        prePreencherEscopo(texto, fontes), consulta, fontes)
     except CatchableError as e:
       stderr.writeLine("Erro: " & e.msg)
       return 1
