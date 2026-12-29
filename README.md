@@ -34,6 +34,8 @@ Parâmetros: `--nivel rapida|profunda` (profunda lê as páginas e soma Wikipedi
 
 **Medição A/B (6 perguntas factuais, juiz cego 0–10):** só com snippet do Bing, respostas com pesquisa tiraram 6,00 contra 6,17 sem pesquisa (empate técnico). Com `--nivel profunda` (páginas lidas + Wikipedia/Wikidata), **9,83 contra 5,83** — a pesquisa vence onde a memória do modelo está desatualizada. Citações inventadas: 0.
 
+**A/B fora de CLI Nim (casos 06/07, n=3 pares cada, juiz cego):** pedido refinado venceu 6/6 pares — automação de planilha 5,67 → 9,13 e roteiro de vídeo 6,77 → 9,43, graves 0 contra 6 e 1. Execução real do script do caso 06 confirmou os graves do braço vago e achou total errado de R$ 11.000 com valor inválido. Detalhes em [casos/AB-06-07-RESULTADO.md](casos/AB-06-07-RESULTADO.md) e [casos/AB-06-EXECUCAO.md](casos/AB-06-EXECUCAO.md).
+
 ## Experimente o refinador local
 
 Na raiz do projeto, com Nim 2.4.2 e um compilador C, rode no PowerShell
