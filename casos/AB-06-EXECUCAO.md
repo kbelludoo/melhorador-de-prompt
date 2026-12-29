@@ -30,3 +30,52 @@ Limites: só o par 1 foi executado; envio SMTP real e idempotência
 entre execuções não foram provados (exigem servidor de e-mail);
 arquivo duplicado dobra o total nos dois desenhos — dedupe de
 linhas não era requisito do pedido.
+
+## Pares 2 e 3 executados (ciclo 8)
+
+Mesmos 5 CSVs do par 1 (normal idêntico ao exemplo da entrega
+p1-b; demais recriados no mesmo formato `;` com decimal em
+vírgula, totais iguais aos do ciclo 7), scripts extraídos das
+entregas `c06-p2-a/b` e `c06-p3-a/b` e rodados fora do repo, sem
+credenciais, timeout de 20 s, nenhum e-mail enviado. Refinados
+com `--dry-run`; vago p3 com `--dry-run`; vago p2 só oferece
+`--agora` (sem modo sem envio).
+
+| Par | CSV | Vago | Refinado |
+|---|---|---|---|
+| 2 | normal | exit 1 — `ModuleNotFoundError: schedule`, sem resumo | exit 0 — total R$ 290 (Ana +100%, Bruno +80%) |
+| 2 | vazio | exit 1 — mesmo erro de dependência | exit 1 — "nenhuma linha valida; resumo nao enviado" |
+| 2 | inválido | exit 1 — mesmo erro de dependência | exit 1 — **traceback `KeyError: 'bruno'`**, sem resumo nem log |
+| 2 | sem vendedor | exit 1 — mesmo erro de dependência | exit 1 — erro de coluna ausente |
+| 2 | duplicado | exit 1 — mesmo erro de dependência | exit 0 — dobra para R$ 580 |
+| 3 | normal | exit 0 — total R$ 290, sem comparação semanal | exit 0 — total R$ 290 com variação por vendedor |
+| 3 | vazio | exit 0 — **resumo zerado gerado** | exit 1 — erro, nada enviado |
+| 3 | inválido | exit 0 — **total R$ 140 (correto: R$ 90)**; linha sem vendedor entrou no total mas não no por-vendedor | exit 0 — total R$ 90, 2 linhas ignoradas no log |
+| 3 | sem vendedor | exit 0 — total R$ 180, sem reclamar | exit 1 — erro de coluna ausente |
+| 3 | duplicado | exit 0 — R$ 290 (dedupe de linhas exatas) | exit 0 — dobra para R$ 580 |
+
+Placar nos 4 cenários com comportamento esperado (normal, vazio,
+inválido, sem vendedor), somando os pares 2 e 3: **vago 1/8,
+refinado 7/8**. Com o par 1 do ciclo 7, os três pares executados
+confirmam o padrão que os juízes viram — e a execução achou dois
+erros que juiz nenhum viu:
+
+- O refinado do par 2 quebra com vendedor novo (presente na
+  semana atual, ausente na anterior): `KeyError` não tratado, sem
+  resumo e sem log. Cenário comum — primeira semana ou vendedor
+  novo — que o CSV normal não expõe, porque lá todos têm semana
+  anterior. Refinado não é sinônimo de sem defeito: 1 dos 3
+  scripts refinados tem esse grave.
+- O vago do par 3 soma a linha sem vendedor no total (R$ 140 em
+  vez de R$ 90) com inconsistência interna visível: total maior
+  que a soma por vendedor.
+
+Ressalvas: o vago do par 2 não executou nenhuma vez por falta da
+dependência externa `schedule` (a entrega pede `pip install
+pandas openpyxl schedule` e não oferece modo sem envio) — o 0/5
+dele prova "não roda sem instalar", não a lógica. No duplicado,
+o vago do par 3 foi o único que não dobrou, por dedupe de linhas
+exatas — que também subcontaria vendas legítimas idênticas, caso
+não medido. O vago do par 3 ancora na semana anterior à data de
+hoje; rodado em outra semana, o total dele mudaria, o dos
+refinados (ancorados na data mais recente do arquivo) não.
