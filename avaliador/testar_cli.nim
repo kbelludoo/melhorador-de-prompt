@@ -153,6 +153,21 @@ suite "corretor-cego CLI":
     check limpo.code == 0
     check "Dicas: termos vagos" notin limpo.outp
 
+  test "check --json traz sugestoes por termo vago sem quebrar campos":
+    let arquivo = tmpDir / "vago-json.md"
+    writeFile(arquivo, "Quero algo rapido, seguro e barato.\n")
+    let r = run(["check", arquivo, "--json"])
+    check "\"sugestoes_termos_vagos\"" in r.outp
+    check "\"termo\":\"rapido\"" in r.outp or "\"termo\": \"rapido\"" in r.outp
+    check "metrica_sugerida" in r.outp
+    check "\"nota\"" in r.outp
+    check "\"termos_vagos\"" in r.outp
+    let limpo = tmpDir / "limpo-json.md"
+    writeFile(limpo, "ALVO (P1): P99 <= 200 ms em 100 casos.\n")
+    let r2 = run(["check", limpo, "--json"])
+    check "\"sugestoes_termos_vagos\":[]" in r2.outp or
+          "\"sugestoes_termos_vagos\": []" in r2.outp
+
   test "termos vagos unificados: prompt e check --explain sugerem metrica":
     # seguro/barato/facil/confiavel antes so apareciam nas dicas do prompt;
     # agora a lista e unica e o avaliador tambem detecta.
