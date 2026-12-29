@@ -98,6 +98,29 @@ suite "pesquisa (parser e formatacao, sem rede)":
     check "<itens concretos>" in doc  # placeholder continua p/ confirmar
     check prePreencherEscopo(molde, @[]) == molde
 
+  test "prePreencherEscopo: Wikipedia primeiro, Bing fora do ESCOPO":
+    # Ordem real do nivel profunda: Bing (en) primeiro, Wikipedia no fim.
+    let mistas = @[
+      Fonte(titulo: "UNO card game rules",
+            url: "https://www.unorules.com/",
+            trecho: "match a card by number or color"),
+      Fonte(titulo: "Play UNO online",
+            url: "https://example.com/uno-game",
+            trecho: "the classic card game"),
+      Fonte(titulo: "Fiat Uno (Wikipedia pt)",
+            url: "https://pt.wikipedia.org/wiki/Fiat_Uno",
+            trecho: "automovel compacto produzido pela Fiat")]
+    let molde = "ESCOPO / CENA\n- <itens concretos>\n\nINTERFACES / CONTROLES\n"
+    let doc = prePreencherEscopo(molde, mistas)
+    let escopo = doc[doc.find("ESCOPO / CENA") ..< doc.find("INTERFACES")]
+    check "Fiat Uno (Wikipedia pt)" in escopo
+    check "pt.wikipedia.org/wiki/Fiat_Uno" in escopo
+    check "card game" notin escopo
+    check "unorules" notin escopo
+    # Sem Wikipedia, o Bing continua entrando (nada melhor disponivel).
+    let soBing = prePreencherEscopo(molde, mistas[0 .. 1])
+    check "UNO card game rules" in soBing
+
   test "cache de fontes grava, le e expira sem rede":
     let dir = getTempDir() / "cc-cache-fontes-teste"
     createDir(dir)
