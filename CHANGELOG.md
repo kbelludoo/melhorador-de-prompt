@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `check --json` inclui `sugestoes_termos_vagos` (termo + metrica sugerida) sem remover campos; desenho do A/B executado dos casos 06/07 registrado em `casos/AB-06-07-DESENHO.md` (parte deterministica medida, parte com modelo pre-registrada).
+
 - Termos vagos unificados: lista unica no avaliador (seguro/barato/facil/confiavel/rapida/otimizada agora pontuam); prompt e check --explain sugerem a mesma metrica por termo.
 
 - `prompt "<pedido vago>"` aponta termos vagos detectados (rápido, robusto, seguro...) e sugere métrica concreta por termo, sem alterar o molde. Smoke test next/status com 2 rodadas e teste de `--sem-cache-fontes` sem rede.

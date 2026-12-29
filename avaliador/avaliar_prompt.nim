@@ -583,13 +583,17 @@ proc evaluateText*(texto: string, origem = "<stdin>"): AvaliacaoResult =
   analyze(stripBom(texto), origem)
 
 proc report*(res: AvaliacaoResult): JsonNode =
+  var sugestoes = newJArray()
+  for t in res.termosVagos:
+    sugestoes.add(%*{"termo": t, "metrica_sugerida": sugestaoMetrica(t)})
   %*{"arquivo":res.arquivo, "nota":res.nota, "estrutura":res.estrutura,
      "verificabilidade":res.verificabilidade, "anti_vagueza":res.antiVagueza,
      "metricas_count":res.metricasCount, "metricas_ancoradas":res.ancoradas,
      "secoes_sem_conteudo":res.secoesSemConteudo, "placeholders_nao_preenchidos":res.placeholdersNaoPreenchidos, "termos_vagos":res.termosVagos,
      "graves":res.graves, "medios":res.medios, "menores":res.menores,
      "cache_higiene_ok":res.cacheHigieneOk, "cache_aviso":res.cacheAviso,
-     "sinais_qualidade":res.sinaisQualidade, "metricas_reconhecidas":res.metricasReconhecidas}
+     "sinais_qualidade":res.sinaisQualidade, "metricas_reconhecidas":res.metricasReconhecidas,
+     "sugestoes_termos_vagos":sugestoes}
 
 proc refine*(raw: string): JsonNode =
   if strutils.strip(raw).len == 0 or validateUtf8(raw) != -1:
