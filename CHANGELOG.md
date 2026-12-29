@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Medicao dos roteiros do caso 07 nos 3 pares (criterios plenos: vago 8/24, refinado 20/24; cena do preco apertada nos 3 refinados) e relatorio consolidado das 3 horas em `casos/TRES-HORAS-2026-12-28.md`.
+
 - A/B executado dos casos 06/07 (n=3 pares por caso, juiz cego): refinado 9,13 vs vago 5,67 (planilha) e 9,43 vs 6,77 (video), graves 0 contra 6 e 1; resultado e limites em `casos/AB-06-07-RESULTADO.md`, entregas em `resultados/ab-06-07/`.
 - `refine` anexa sugestoes de metrica como comentarios `# Sugestao (nao e requisito)` no molde refinado; comentario nao conta como metrica ancorada (sem inflar a nota).
 
