@@ -24,14 +24,16 @@ let path = tmpDir / "pedido com espaços.txt"
 proc run(exe: string, args: openArray[string],
          timeoutMs = 5000): tuple[outp, err: string, code: int] =
   let p = startProcess(exe, args = @args, options = {poUsePath})
+  # Ler stdout antes de esperar: no Windows o pipe trava/trunca acima de
+  # 4096 bytes se o pai so le depois que o filho termina.
+  result.outp = p.outputStream.readAll()
+  result.err = p.errorStream.readAll()
   let code = p.waitForExit(timeoutMs)
   if code < 0:
     p.terminate()
     discard p.waitForExit(2000)
     p.close()
     raise newException(IOError, "timeout executando " & exe)
-  result.outp = p.outputStream.readAll()
-  result.err = p.errorStream.readAll()
   result.code = code
   p.close()
 
