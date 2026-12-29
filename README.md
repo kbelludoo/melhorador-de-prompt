@@ -2,6 +2,12 @@
 
 **[Teste com três modelos locais e 72 respostas](resultados/ab-local/README.md)** — O consumo total caiu 10,66%. O placar estrito permaneceu em 6/36, mas uma resposta perdeu conteúdo correto após a otimização. O relatório inclui os prompts, respostas, custos e comandos de reprodução.
 
+## Novidades 0.3.0
+
+- **Pesquisa na internet:** `corretor-cego pesquisa "<consulta>" [--nivel rapida|profunda]` busca fontes reais sem chave; `bundle --pesquisa` anexa as fontes ao pacote do crítico e `prompt "<pedido>" --pesquisa` pré-preenche o ESCOPO com fato citado, como referência a confirmar (não requisito). Fontes ficam em **cache por 6 horas** (`--sem-cache-fontes` força rede): repetir o bundle com pesquisa caiu de ~11,4 s para ~5 ms no teste medido.
+- **Termos vagos:** `prompt`, `check --explain` e `check --json` (`sugestoes_termos_vagos`) apontam palavra vaga (rápido, seguro, barato...) e sugerem a métrica concreta de cada uma, com uma lista única no avaliador. Sugestão é comentário: não infla a nota.
+- **Placares medidos, sem exagero:** pesquisa profunda 9,83 contra 5,83 sem pesquisa (6 perguntas, juiz cego); A/B fora de Nim (planilha e roteiro de vídeo, n=3 pares cada) refinado venceu **6/6**; na execução real dos scripts, **7/8 contra 1/8** nos cenários — incluindo 1 defeito grave num script refinado, registrado nos relatórios em `casos/`.
+
 ## Otimizar tokens
 
 Use **Otimizar tokens** para encurtar um pedido existente. **Refinar pedido** acrescenta critérios e pode aumentar o texto. Os dois modos mantêm o arquivo de entrada intacto.
