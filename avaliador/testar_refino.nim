@@ -24,14 +24,16 @@ let path = tmpDir / "pedido com espaços.txt"
 proc run(exe: string, args: openArray[string],
          timeoutMs = 5000): tuple[outp, err: string, code: int] =
   let p = startProcess(exe, args = @args, options = {poUsePath})
+  # Ler stdout antes de esperar: no Windows o pipe trava/trunca acima de
+  # 4096 bytes se o pai so le depois que o filho termina.
+  result.outp = p.outputStream.readAll()
+  result.err = p.errorStream.readAll()
   let code = p.waitForExit(timeoutMs)
   if code < 0:
     p.terminate()
     discard p.waitForExit(2000)
     p.close()
     raise newException(IOError, "timeout executando " & exe)
-  result.outp = p.outputStream.readAll()
-  result.err = p.errorStream.readAll()
   result.code = code
   p.close()
 
@@ -120,6 +122,16 @@ suite "refinador local (CLI + HTTP)":
     let base = check(sample)
     echo "CLI OK ", base["antes"]["nota"].getInt(), " -> ",
          base["depois"]["nota"].getInt()
+
+  test "refine sugere metrica como comentario sem inflar a nota":
+    let r = check("Faca um programa rapido e robusto para somar vendas.")
+    let refinado = r["refinado"].getStr()
+    check "# Sugestao (nao e requisito): 'rapido'" in refinado
+    check "P99 <= 200 ms" in refinado
+    # Sugestao e comentario: nao conta como metrica ancorada do pedido.
+    check r["depois"]["metricas_ancoradas"].getInt() == 0
+    let semVago = check("Some vendas por produto e imprima os 10 maiores valores do arquivo.")
+    check "Sugestao (nao e requisito)" notin semVago["refinado"].getStr()
 
   test "HTTP: 200 na raiz, 403/400/404 e refinar igual ao CLI":
     let base = check(sample)

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- A/B executado dos casos 06/07 (n=3 pares por caso, juiz cego): refinado 9,13 vs vago 5,67 (planilha) e 9,43 vs 6,77 (video), graves 0 contra 6 e 1; resultado e limites em `casos/AB-06-07-RESULTADO.md`, entregas em `resultados/ab-06-07/`.
+- `refine` anexa sugestoes de metrica como comentarios `# Sugestao (nao e requisito)` no molde refinado; comentario nao conta como metrica ancorada (sem inflar a nota).
+
 - `check --json` inclui `sugestoes_termos_vagos` (termo + metrica sugerida) sem remover campos; desenho do A/B executado dos casos 06/07 registrado em `casos/AB-06-07-DESENHO.md` (parte deterministica medida, parte com modelo pre-registrada).
 
 - Termos vagos unificados: lista unica no avaliador (seguro/barato/facil/confiavel/rapida/otimizada agora pontuam); prompt e check --explain sugerem a mesma metrica por termo.
