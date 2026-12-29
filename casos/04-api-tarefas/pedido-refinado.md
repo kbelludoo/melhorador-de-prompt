@@ -4,7 +4,7 @@
 
 PRIORIDADES (nesta ordem, quando entrarem em conflito)
 1. Estabilidade do servidor e aderência estrita aos códigos HTTP e contratos JSON
-2. Validação segura de payloads e parâmetros sem derrubar o servidor
+2. Validação estrita de payloads e parâmetros sem derrubar o servidor
 3. Latência baixa por requisição local no alvo P1
 4. Binário compacto e código organizado
 
