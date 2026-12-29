@@ -58,6 +58,18 @@ suite "pesquisa (parser e formatacao, sem rede)":
     check md in doc
     check chaveComFontes("abc", md) != "abc"
 
+  test "anexarFontesReferencia marca fonte como referencia, nao requisito":
+    let fontes = @[Fonte(titulo: "Fiat Uno 1994 ficha tecnica",
+                         url: "https://exemplo.invalid/uno94",
+                         trecho: "motor 1.0, 58 cv")]
+    let doc = anexarFontesReferencia("MOLDE", "faca um Uno 94", fontes)
+    check doc.startsWith("MOLDE")
+    check "REFERENCIAS PESQUISADAS (referencia, nao sao requisitos)" in doc
+    check "nao invente requisito" in doc
+    check "Fiat Uno 1994 ficha tecnica" in doc
+    check "https://exemplo.invalid/uno94" in doc
+    check "motor 1.0, 58 cv" in doc
+
   test "cache de fontes grava, le e expira sem rede":
     let dir = getTempDir() / "cc-cache-fontes-teste"
     createDir(dir)

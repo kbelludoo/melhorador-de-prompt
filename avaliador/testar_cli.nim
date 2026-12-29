@@ -1,6 +1,6 @@
 ## Testes de caixa-preta da CLI corretor-cego (prompt/check/bundle/record/
 ## next/status), exercitando o binario compilado como um usuario faria.
-import std/[unittest, os, osproc, strutils]
+import std/[unittest, os, osproc, strutils, json, sha1, times]
 
 proc acharRaiz(): string =
   for cand in [parentDir(parentDir(currentSourcePath())),
@@ -207,3 +207,38 @@ suite "corretor-cego CLI":
     check nx.outp.strip().splitLines()[0] == "3"
     check run(["status", "--rodadas", rodadas]).code == 0
     removeDir(dir)
+
+  test "prompt curto --pesquisa anexa fontes do cache e dicas, sem rede":
+    # Cache de fontes pre-populado: prova a montagem sem tocar a rede.
+    let cacheDir = tmpDir / "cache-fontes-ciclo10"
+    createDir(cacheDir / "fontes")
+    proc semearCache(consulta: string) =
+      let chave = $secureHash(consulta & "|rapida|en-US|5")
+      writeFile(cacheDir / "fontes" / (chave & ".json"),
+        $(%*{"gravado_em": epochTime(), "fontes": [
+          {"titulo": "Fiat Uno 1994 ficha tecnica",
+           "url": "https://exemplo.invalid/uno94",
+           "trecho": "motor 1.0, 58 cv"}]}))
+    putEnv("CORRETOR_CEGO_CACHE_DIR", cacheDir)
+    defer: delEnv("CORRETOR_CEGO_CACHE_DIR")
+    # Com valor: consulta explicita.
+    semearCache("Fiat Uno 1994 especificacoes")
+    let r = run(["prompt", "faca um Uno 94 rapido", "--pesquisa",
+                 "Fiat Uno 1994 especificacoes"])
+    check r.code == 0
+    check "VISAO" in r.outp
+    check "REFERENCIAS PESQUISADAS (referencia, nao sao requisitos)" in r.outp
+    check "Fiat Uno 1994 ficha tecnica" in r.outp
+    check "https://exemplo.invalid/uno94" in r.outp
+    check "Dicas: termos vagos" in r.outp
+    check "P99" in r.outp
+    # Sem valor: a consulta e o proprio pedido curto.
+    semearCache("faca um Uno 94")
+    let r2 = run(["prompt", "faca um Uno 94", "--pesquisa"])
+    check r2.code == 0
+    check "REFERENCIAS PESQUISADAS" in r2.outp
+    check "motor 1.0, 58 cv" in r2.outp
+    # Nivel invalido continua erro claro.
+    let r3 = run(["prompt", "faca um Uno 94", "--pesquisa",
+                  "--nivel", "turbo"])
+    check r3.code == 1

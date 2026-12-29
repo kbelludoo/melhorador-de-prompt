@@ -134,6 +134,20 @@ proc anexarFontes*(documento, consulta: string, fontes: seq[Fonte]):
   let md = formatarMarkdown(consulta, fontes)
   (documento & "\nFONTES DA INTERNET (evidencia adicional, conferir URLs)\n\n" & md, md)
 
+proc anexarFontesReferencia*(documento, consulta: string,
+                             fontes: seq[Fonte]): string =
+  ## Pedido curto + pesquisa: anexa as fontes como referencia para
+  ## parametrizar o molde (puro, testavel sem rede). Fonte nao e
+  ## requisito: numero so entra no ALVO/ESCOPO citando a URL, e o que
+  ## a fonte nao disser continua pergunta, nunca invencao.
+  documento &
+    "\nREFERENCIAS PESQUISADAS (referencia, nao sao requisitos)\n" &
+    "# Use as fontes abaixo para parametrizar ALVO (P1) e ESCOPO/CENA\n" &
+    "# do pedido curto, sem pedir ao usuario o que a fonte ja responde.\n" &
+    "# Numero vindo de fonte so entra citando a URL dela; o que nenhuma\n" &
+    "# fonte disser continua <...> ou pergunta -- nao invente requisito.\n\n" &
+    formatarMarkdown(consulta, fontes)
+
 
 
 proc textoPagina(html: string): string =
@@ -221,17 +235,25 @@ proc fonteWikipedia*(consulta: string): seq[Fonte] =
           "https://www.wikidata.org/w/api.php?action=wbgetclaims&property=P348" &
           "&format=json&entity=" & encodeUrl(entidade))
         var melhorVersao, melhorData = ""
-        for claim in parseJson(claims){"claims"}{"P348"}:
-          let versao = claim{"mainsnak"}{"datavalue"}{"value"}.getStr()
-          var data = ""
-          for q in claim{"qualifiers"}{"P577"}:
-            data = q{"datavalue"}{"value"}{"time"}.getStr()
-          if versao.len > 0 and data >= melhorData:
-            melhorData = data
-            melhorVersao = versao
+        # Entidade sem P348 (ex.: Fiat Uno): claims vem {} e o no e nil;
+        # iterar nil segfaulta, nao e CatchableError. Guardar sempre.
+        let p348 = parseJson(claims){"claims"}{"P348"}
+        if p348 != nil and p348.kind == JArray:
+          for claim in p348:
+            let versao = claim{"mainsnak"}{"datavalue"}{"value"}.getStr()
+            var data = ""
+            let p577 = claim{"qualifiers"}{"P577"}
+            if p577 != nil and p577.kind == JArray:
+              for q in p577:
+                data = q{"datavalue"}{"value"}{"time"}.getStr()
+            if versao.len > 0 and data >= melhorData:
+              melhorData = data
+              melhorVersao = versao
         if melhorVersao.len > 0:
           trecho.add(" [versao estavel mais recente (Wikidata): " &
-                     melhorVersao & ", " & melhorData[1 ..< 11] & "]")
+                     melhorVersao &
+                     (if melhorData.len >= 11: ", " & melhorData[1 ..< 11]
+                      else: "") & "]")
     except CatchableError:
       discard
     if trecho.len > 0:
