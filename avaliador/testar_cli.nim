@@ -140,3 +140,36 @@ suite "corretor-cego CLI":
     check "Secoes:" in o
     check "[x] VISAO" in o
     check "ancoradas" in o
+
+  test "prompt aponta termos vagos e sugere metricas sem quebrar molde":
+    let r = run(["prompt", "faz algo rápido e robusto"])
+    check r.code == 0
+    check "VISAO" in r.outp
+    check "Dicas: termos vagos" in r.outp
+    check "rápido" in r.outp
+    check "robusto" in r.outp
+    check "P99" in r.outp
+    let limpo = run(["prompt", "lista arquivos csv com 10 colunas"])
+    check limpo.code == 0
+    check "Dicas: termos vagos" notin limpo.outp
+
+  test "record cria rodadas em pasta nova e smoke next/status 2 rodadas":
+    let dir = getTempDir() / "corretor-cego-teste-ciclo3"
+    removeDir(dir)
+    let pedido = tmpDir / "pedido-ciclo3.md"
+    let evid = tmpDir / "evidencia-ciclo3.md"
+    writeFile(pedido, readFile(raiz / "casos" / "01-csv-resumo" / "pedido-refinado.md"))
+    writeFile(evid, "testes passaram")
+    let rodadas = dir / "sub" / "rodadas.md"
+    let cacheDb = dir / "vereditos.jsonl"
+    for rodada in ["1", "2"]:
+      let rec = run(["record", "--pedido", pedido, "--evidencia", evid,
+                     "--rodada", rodada, "--veredito", "APROVADA 0 graves",
+                     "--cache-db", cacheDb, "--rodadas", rodadas])
+      check rec.code == 0
+    check fileExists(rodadas)
+    let nx = run(["next", "--rodadas", rodadas])
+    check nx.code == 0
+    check nx.outp.strip().splitLines()[0] == "3"
+    check run(["status", "--rodadas", rodadas]).code == 0
+    removeDir(dir)
