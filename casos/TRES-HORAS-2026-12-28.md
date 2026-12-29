@@ -22,6 +22,8 @@ dupla verificação.
 | 7 | Execução real do par 1 do caso 06 contra 5 CSVs; README com placar A/B | refinado R$ 290 correto; vago R$ 11.000 no inválido |
 | 8 | Execução dos pares 2 e 3 do caso 06; medição do roteiro 07 par 1 | caso 06 pares 2+3: vago 1/8, refinado 7/8 |
 | 9 | Medição dos roteiros 07 pares 2 e 3; este relatório | caso 07, 3 pares: vago 8/24, refinado 20/24 critérios plenos |
+| 10 | `prompt "<pedido curto>" --pesquisa` procura o assunto (consulta = pedido ou explícita) e anexa fontes como referência; fix de segfault no Wikidata sem P348 | pedido curto ganha fontes sem o usuário explicar o que já existe informação |
+| 11 | `prompt --pesquisa` pré-preenche ESCOPO/CENA com fato citado por fonte, em linha que o avaliador ignora; teste sem rede com cache pré-populado | molde com/sem pesquisa: nota 37 = 37, métricas ancoradas 1 = 1, placeholders 9 = 9 (referência não infla) |
 
 Cada ciclo fechou com suítes verdes, evidência de caixa-preta e
 crítico cego novo aprovando com 0 graves (várias rodadas 1
@@ -64,20 +66,19 @@ Além do juiz — execução/medição real:
 - Bundle com pesquisa repetido: 11,4 s → 5 ms (cache de fontes).
 - Otimização de tokens inalterada: pares 285 → 243, corpus
   7890 → 7824 (o corpus cresceu com os documentos novos).
-- Suítes ao fim do ciclo 8: avaliador 18 casos, cache 9, CLI 12,
-  refino 8, A/B modelos 5, pesquisa 8 — todas verdes, CI
-  Ubuntu/Windows.
+- Suítes ao fim do ciclo 11: avaliador 18 casos, cache 9, CLI 13,
+  refino 8, A/B modelos 5, pesquisa 10 — todas verdes localmente;
+  otimização idêntica (pares 285 → 243, corpus 7890 → 7824).
 - Pesquisa na internet (P7, antes das 3 horas): A/B de qualidade
   9,83 com pesquisa profunda vs 5,83 sem, citações inventadas 0.
 
 ## Estado dos merges
 
-Ciclos 1–5 mergeados na `master` (PRs #9 a #13, CI verde nos
-dois sistemas). Ciclos 6–8 com branches subidas e CI verde,
-aguardando merge na ordem (o ciclo 6 precisou de branch refeita
-sobre a master atual por conflito com o ciclo 5). Ciclo 9 nesta
-branch local. Nenhuma release publicada — release é decisão do
-usuário.
+Ciclos 1–10 mergeados na `master` (PRs #9 a #20, com branches
+refeitas quando houve conflito de ordem). Ciclo 11 refeito em
+pasta persistente após reinício da VM que perdeu o clone em
+`/tmp` antes do push. Nenhuma release publicada — release é
+decisão do usuário.
 
 ## Limites honestos
 

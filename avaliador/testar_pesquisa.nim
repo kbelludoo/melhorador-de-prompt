@@ -70,6 +70,22 @@ suite "pesquisa (parser e formatacao, sem rede)":
     check "https://exemplo.invalid/uno94" in doc
     check "motor 1.0, 58 cv" in doc
 
+  test "prePreencherEscopo poe fato citado dentro do ESCOPO, prefixado":
+    let fontes = @[Fonte(titulo: "Fiat Uno 1994 ficha tecnica",
+                         url: "https://exemplo.invalid/uno94",
+                         trecho: "motor 1.0, 58 cv, 0 a 100 em 16 s")]
+    let molde = "ESCOPO / CENA\n- <itens concretos>\n\nINTERFACES / CONTROLES\n"
+    let doc = prePreencherEscopo(molde, fontes)
+    let posEscopo = doc.find("ESCOPO / CENA")
+    let posFato = doc.find("# Referencia a confirmar (nao e requisito):")
+    let posInterfaces = doc.find("INTERFACES / CONTROLES")
+    check posEscopo >= 0 and posFato > posEscopo and
+          posInterfaces > posFato
+    check "motor 1.0, 58 cv" in doc
+    check "https://exemplo.invalid/uno94" in doc
+    check "<itens concretos>" in doc  # placeholder continua p/ confirmar
+    check prePreencherEscopo(molde, @[]) == molde
+
   test "cache de fontes grava, le e expira sem rede":
     let dir = getTempDir() / "cc-cache-fontes-teste"
     createDir(dir)
