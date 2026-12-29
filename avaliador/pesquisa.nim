@@ -314,6 +314,49 @@ proc pesquisar*(consulta: string, maximo = 5, mercado = "en-US",
             "&format=rss&mkt=" & encodeUrl(mercado)
   parseRss(baixar(url, prazo), maximo)
 
+proc parseDdgLite*(html: string, maximo = 5): seq[Fonte] =
+  ## DuckDuckGo lite -> fontes (puro, sem rede). Fallback quando o
+  ## Bing RSS devolve so lixo p/ consulta pt ("treino academia
+  ## iniciantes" vira brilho de tela do Windows nos dois mercados
+  ## e o filtro esvazia): o lite acha o tema em pt. URL real sai
+  ## do parametro uddg do link de redirecionamento.
+  var resto = html
+  while result.len < maximo:
+    let posLink = resto.find("result-link")
+    if posLink < 0: break
+    let iniHref = resto.rfind("href=", 0, posLink)
+    let fimTitulo = resto.find("</a>", posLink)
+    if iniHref < 0 or fimTitulo < 0: break
+    let href = resto[iniHref ..< posLink]
+    var url = ""
+    let posUddg = href.find("uddg=")
+    if posUddg >= 0:
+      var codificada = href[posUddg + 5 .. ^1]
+      let fimParam = codificada.find("&amp;")
+      if fimParam >= 0: codificada = codificada[0 ..< fimParam]
+      codificada = codificada.strip(chars = {'"', '\'', ' '})
+      url = decodeUrl(codificada)
+    let iniTitulo = resto.find(">", posLink)
+    if iniTitulo < 0: break
+    let titulo = limparTexto(resto[iniTitulo + 1 ..< fimTitulo])
+    var trecho = ""
+    let posSnippet = resto.find("result-snippet", fimTitulo)
+    if posSnippet >= 0:
+      let iniSnippet = resto.find(">", posSnippet)
+      let fimSnippet = resto.find("</td>", posSnippet)
+      if iniSnippet >= 0 and fimSnippet > iniSnippet:
+        trecho = limparTexto(resto[iniSnippet + 1 ..< fimSnippet])
+    if titulo.len > 0 and url.startsWith("http"):
+      result.add(Fonte(titulo: titulo, url: url, trecho: trecho))
+    resto = resto[fimTitulo + 4 .. ^1]
+
+proc pesquisarDdg*(consulta: string, maximo = 5,
+                   prazo = agoraMonotonico() +
+                     TetoPesquisaSegundos.float): seq[Fonte] =
+  exigirAssunto(consulta)
+  parseDdgLite(baixar("https://lite.duckduckgo.com/lite/?q=" &
+                      encodeUrl(consulta), prazo), maximo)
+
 proc formatarMarkdown*(consulta: string, fontes: seq[Fonte]): string =
   result = "## Fontes da internet: " & consulta & "\n\n"
   for i, f in fontes:
@@ -807,9 +850,24 @@ proc prePreencherEscopo*(documento: string, fontes: seq[Fonte],
     escolhidas = ordenadas[0 ..< min(tetoEspecificas, ordenadas.len)]
     if wikiGenerica.len > 0: escolhidas.add(wikiGenerica[0])
   else:
+    # Wikipedia exclusiva so se cobre o assunto tao bem quanto a
+    # melhor outra fonte: "lista de compras" achava artigo de
+    # lista de paises por PPC (cobre lista+compra) e escondia as
+    # fontes boas do assunto. Cobrindo menos, quem abre o ESCOPO
+    # e a maior cobertura (teto 3 fatos).
+    var melhorWiki, melhorOutra = -1
     for f in doAssunto:
-      if f.ehWikipedia: escolhidas.add(f)
-    if escolhidas.len == 0: escolhidas = doAssunto
+      let letras = f.acertos(termos).letras
+      if f.ehWikipedia: melhorWiki = max(melhorWiki, letras)
+      else: melhorOutra = max(melhorOutra, letras)
+    if melhorWiki >= melhorOutra:
+      for f in doAssunto:
+        if f.ehWikipedia: escolhidas.add(f)
+    if escolhidas.len == 0:
+      var ordenadas = doAssunto
+      ordenadas.sort(proc(a, b: Fonte): int =
+        cmp(b.acertos(termos).letras, a.acertos(termos).letras))
+      escolhidas = ordenadas[0 ..< min(3, ordenadas.len)]
   var fatos = ""
   for f in escolhidas:
     fatos.add(linhaReferencia(fatoDoEscopo(f, consulta) &
@@ -979,6 +1037,22 @@ proc wikiUma(lang: string, termos: seq[string], prazo: float): seq[Fonte] =
   except CatchableError:
     result = @[]
 
+proc subconsultasWiki*(termos: seq[string]): seq[seq[string]] =
+  ## Tentativas de busca Wikipedia, da completa p/ as parciais:
+  ## "jogo cobrinha nim" nao acha nada na pt (0 hits, o termo da
+  ## tecnologia contamina), mas "jogo cobrinha" acha "Serpente
+  ## (jogo eletronico)". Parcial so com 2+ termos e cobertura
+  ## titulo+snippet da subconsulta (escolherTituloWiki): artigo
+  ## de outro assunto continua barrado. Teto de 5 tentativas.
+  if termos.len == 0: return @[]
+  result = @[termos]
+  if termos.len >= 3:
+    result.add(termos[0 ..< termos.len - 1])
+    result.add(termos[1 .. ^1])
+  if termos.len >= 4:
+    result.add(termos[0 ..< 2])
+    result.add(termos[termos.len - 2 .. ^1])
+
 proc fonteWikipedia*(consulta: string,
                       prazo = agoraMonotonico() + TetoPesquisaSegundos.float): seq[Fonte] =
   ## Wikipedia pt + en (busca + extrato + versao estavel Wikidata).
@@ -993,10 +1067,30 @@ proc fonteWikipedia*(consulta: string,
     if palavra.toLowerAscii() notin ["latest", "version", "release",
         "patch", "notes", "final", "score", "host", "cities", "stable"]:
       termos.add(palavra)
-  result = wikiUma("pt", termos, prazo)
-  # En so se pt nao achou: "Uno 94" em en vira Green Day (album 1994).
-  if result.len == 0 and restanteSegundos(prazo) > 0.05:
-    result = wikiUma("en", termos, prazo)
+  # Pt primeiro, completa e depois parciais (subconsultasWiki);
+  # en so se pt nao achou nada: "Uno 94" em en vira Green Day.
+  # Termo principal = o mais longo da consulta (assunto provavel):
+  # subconsulta parcial que o perde nao pode aceitar artigo de
+  # outro assunto ("resumo livro dom" -> Dom Quixote, sem
+  # "casmurro"; "jogo cobrinha" mantem "cobrinha" e acha Serpente).
+  var principal = ""
+  let termosConsulta = termosRelevancia(consulta)
+  # Assunto costuma fechar o pedido: principal sai dos 2 ultimos
+  # termos, senao adjetivo longo do meio ("resumo detalhado do
+  # livro dom casmurro") vira principal e rejeita o artigo certo.
+  for t in termosConsulta[max(0, termosConsulta.len - 2) .. ^1]:
+    if t.len > principal.len: principal = t
+  for lang in ["pt", "en"]:
+    for sub in subconsultasWiki(termos):
+      if restanteSegundos(prazo) <= 0.05: return @[]
+      let achada = wikiUma(lang, sub, prazo)
+      if achada.len == 0: continue
+      if principal.len > 0 and
+         principal notin tokensRelevancia(
+           achada[0].titulo & " " & achada[0].trecho):
+        continue
+      return achada
+  @[]
 
 # --- Cache de fontes por consulta+nivel+mercado (TTL 6h) ---
 # Bundle repetido nao deve buscar na rede nem mudar a audit_key a cada
@@ -1127,6 +1221,18 @@ proc buscarFontesBase(consulta: string, maximo: int, mercado: string,
     try:
       result = filtrarFontesIrrelevantes(
         pesquisar(consulta, maximo, alternativo, prazo), consulta)
+    except CatchableError:
+      discard
+  if filtrarFontesCobertura(result, consulta).len == 0 and
+     restanteSegundos(prazo) > 0.05:
+    # Bing esvaziou nos dois mercados (lixo p/ tema comum em pt)
+    # ou so trouxe fonte fraca de 1 termo ("bot telegram nim" ->
+    # auditoria de site com "bot"): DuckDuckGo lite como segunda
+    # fonte, mesmo filtro de cobertura depois, sem duplicar URL.
+    try:
+      for f in filtrarFontesCobertura(
+          pesquisarDdg(consulta, maximo, prazo), consulta):
+        if f.url notin result.mapIt(it.url): result.add(f)
     except CatchableError:
       discard
   if profundo:
