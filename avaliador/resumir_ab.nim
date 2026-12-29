@@ -205,6 +205,8 @@ proc report*(path: string, precos: seq[float] = @[]): JsonNode =
      "alterados": summarize(alterados, precos),
      "controles": summarize(controles, precos)}
 
+when isMainModule: import ambiente  # pipe quebrado: stderr seguro + exit 141
+
 when isMainModule:
   var files: seq[string]
   var precos: seq[float]
@@ -213,21 +215,22 @@ when isMainModule:
   while i < args.len:
     if args[i] == "--precos":
       if i + 2 >= args.len:
-        stderr.writeLine("Uso: resumir_ab <arquivo.jsonl>... [--precos ENTRADA SAIDA]")
-        quit(2)
+        escreverErro("Uso: resumir_ab <arquivo.jsonl>... [--precos ENTRADA SAIDA]")
+        sairCli(2)
       precos = @[parseFloat(args[i + 1]), parseFloat(args[i + 2])]
       i += 3
     else:
       files.add(args[i])
       inc i
   if files.len == 0:
-    stderr.writeLine("Uso: resumir_ab <arquivo.jsonl>... [--precos ENTRADA SAIDA]")
-    quit(2)
+    escreverErro("Uso: resumir_ab <arquivo.jsonl>... [--precos ENTRADA SAIDA]")
+    sairCli(2)
   for p in precos:
     if p.classify in {fcInf, fcNegInf, fcNan} or p < 0:
-      stderr.writeLine("Preços precisam ser finitos e não negativos")
-      quit(2)
+      escreverErro("Preços precisam ser finitos e não negativos")
+      sairCli(2)
   var relatorios = newJArray()
   for f in files:
     relatorios.add(report(f, precos))
   echo relatorios.pretty()
+  sairCli(0)  # 141 se o consumidor fechou o pipe no meio

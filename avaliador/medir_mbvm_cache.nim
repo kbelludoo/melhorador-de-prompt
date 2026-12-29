@@ -3,6 +3,8 @@ import std/[os, osproc, monotimes, times, strutils, algorithm, strformat, math, 
 proc estTokens(bytesLen: int): int =
   int(ceil(float(bytesLen) / 4.0))
 
+when isMainModule: import ambiente  # pipe quebrado: stderr seguro + exit 141
+
 when isMainModule:
   var mbvmExe = getEnv("MBVM_EXE", findExe("mbvm"))
   if mbvmExe.len == 0:
@@ -22,8 +24,8 @@ when isMainModule:
       discard
 
   if not fileExists(mbvmExe):
-    stderr.writeLine("Erro: mbvm.exe nao encontrado em: " & mbvmExe)
-    quit(1)
+    escreverErro("Erro: mbvm.exe nao encontrado em: " & mbvmExe)
+    sairCli(1)
 
   let raiz = parentDir(getAppDir())
   let avalDir = raiz / "avaliador"
@@ -45,8 +47,8 @@ when isMainModule:
   let (buildOut, buildCode) = execCmdEx(quoteShell(mbvmExe) & " build " & quoteShell(avalDir) & " -o " & quoteShell(dbPath))
   let buildMs = float(inNanoseconds(getMonoTime() - tBuild0)) / 1_000_000.0
   if buildCode != 0 or not fileExists(dbPath):
-    stderr.writeLine("Erro em mbvm build: " & buildOut)
-    quit(1)
+    escreverErro("Erro em mbvm build: " & buildOut)
+    sairCli(1)
   let dbBytes = getFileSize(dbPath)
 
   # 3. Consulta slice-budget para evaluatePrompt (30 execucoes cronometradas)
@@ -58,8 +60,8 @@ when isMainModule:
     let (outp, code) = execCmdEx(sliceCmd)
     let dt = float(inNanoseconds(getMonoTime() - t0)) / 1_000_000.0
     if code != 0:
-      stderr.writeLine("Erro em mbvm slice-budget: " & outp)
-      quit(1)
+      escreverErro("Erro em mbvm slice-budget: " & outp)
+      sairCli(1)
     if i == 0: sliceSample = outp.strip()
     timesMs.add(dt)
 
@@ -90,8 +92,8 @@ when isMainModule:
     " --rodada 1 --cache-db " & quoteShell(cacheDb) &
     " --record-veredito " & quoteShell("APROVADA (0 graves, 0 medios)"))
   if recCode != 0:
-    stderr.writeLine("Erro ao gravar --cache-db: " & recOut)
-    quit(1)
+    escreverErro("Erro ao gravar --cache-db: " & recOut)
+    sairCli(1)
 
   let tHit0 = getMonoTime()
   let (hitOut, hitCode) = execCmdEx(quoteShell(montarExe) &
@@ -102,8 +104,8 @@ when isMainModule:
   let hitMs = float(inNanoseconds(getMonoTime() - tHit0)) / 1_000_000.0
 
   if hitCode != 3 or fileExists(outPkg):
-    stderr.writeLine("Falha esperada CACHE_LOCAL_HIT (exit=3), obtido code=" & $hitCode & " out=" & hitOut)
-    quit(1)
+    escreverErro("Falha esperada CACHE_LOCAL_HIT (exit=3), obtido code=" & $hitCode & " out=" & hitOut)
+    sairCli(1)
 
   let hitJson = parseJson(hitOut)
   let report = &"""# Integração MBVM-DB + Cache-First (3 Níveis de Economia)
@@ -131,3 +133,4 @@ when isMainModule:
 """
   writeFile(benchDir / "mbvm-integracao.md", report)
   echo report
+  sairCli(0)  # 141 se o consumidor fechou o pipe no meio

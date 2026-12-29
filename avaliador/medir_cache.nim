@@ -8,6 +8,8 @@ proc commonPrefixLen(a, b: string): int =
   while result < lim and a[result] == b[result]:
     inc result
 
+when isMainModule: import ambiente  # pipe quebrado: stderr seguro + exit 141
+
 when isMainModule:
   let raiz = parentDir(getAppDir())
   let montarExe = getAppDir() / "montar_pacote_cego.exe"
@@ -17,8 +19,8 @@ when isMainModule:
   createDir(benchDir)
 
   if not fileExists(montarExe):
-    stderr.writeLine("Erro: montar_pacote_cego.exe nao encontrado.")
-    quit(1)
+    escreverErro("Erro: montar_pacote_cego.exe nao encontrado.")
+    sairCli(1)
 
   let pedidoText = readFile(pedidoRef)
   let baseEvid = if fileExists(realEvidPath): readFile(realEvidPath) else: "Saida de teste padrao OK\n"
@@ -81,13 +83,13 @@ when isMainModule:
     let (outp, code) = execCmdEx(cmd)
     if not sp.gatePass:
       if code != 2:
-        stderr.writeLine("Erro inesperado no Gate 0: code=" & $code)
-        quit(1)
+        escreverErro("Erro inesperado no Gate 0: code=" & $code)
+        sairCli(1)
       inc blockedCount
     else:
       if code != 0:
-        stderr.writeLine("Erro inesperado ao montar pacote: " & outp)
-        quit(1)
+        escreverErro("Erro inesperado ao montar pacote: " & outp)
+        sairCli(1)
       cacheStats.add(parseJson(outp))
       cachePackages.add(outPkg)
       prevPkg = outPkg
@@ -205,3 +207,4 @@ when isMainModule:
 """
   writeFile(benchDir / "evidencias.md", evCega)
   echo "Evidencias cegas gravadas em: " & (benchDir / "evidencias.md")
+  sairCli(0)  # 141 se o consumidor fechou o pipe no meio

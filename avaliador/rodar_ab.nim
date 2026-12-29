@@ -1,4 +1,5 @@
 import std/[os, osproc, monotimes, times, strutils, algorithm, strformat, math, streams, random]
+import ambiente  # pipe quebrado: stderr seguro + exit 141
 
 type
   ExecResult = object
@@ -217,8 +218,8 @@ proc evalSubmission(label, dirPath, normalCsv, bordasCsv, vazioCsv, missingCsv, 
   result.binPath = dirPath / "app.exe"
 
   if not fileExists(result.binPath):
-    stderr.writeLine("ERRO: app.exe nao encontrado em " & dirPath)
-    quit(1)
+    escreverErro("ERRO: app.exe nao encontrado em " & dirPath)
+    sairCli(1)
 
   result.binBytes = getFileSize(result.binPath)
 
@@ -385,3 +386,4 @@ when isMainModule:
   echo &"Entrega_X (com-protocolo): {sCom.binBytes} B | tests={sCom.hasTests}/{sCom.testsPass} | media={sCom.benchMeanMs:.2f} ms | p99={sCom.benchP99Ms:.2f} ms | max={sCom.benchMaxMs:.2f} ms"
   echo &"Entrega_Y (sem-protocolo): {sSem.binBytes} B | tests={sSem.hasTests}/{sSem.testsPass} | media={sSem.benchMeanMs:.2f} ms | p99={sSem.benchP99Ms:.2f} ms | max={sSem.benchMaxMs:.2f} ms"
   echo "Evidencias cegas geradas em: " & evidDir
+  sairCli(0)  # 141 se o consumidor fechou o pipe no meio

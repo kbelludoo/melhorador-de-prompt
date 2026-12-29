@@ -626,6 +626,8 @@ proc formatEntregaBlock(codename: string, s: SubEval): string =
     let st = if c.passou: "PASSOU" else: "FALHOU"
     result.add(&"\n### {c.nome} — [{st}] ({c.detalhe})\n```text\n{sanitize(c.evidenciaTexto, s.dirPath)}\n```\n")
 
+when isMainModule: import ambiente  # pipe quebrado: stderr seguro + exit 141
+
 when isMainModule:
   let raiz = parentDir(getAppDir())
   let expRoot = raiz / "trabalho" / "experimento"
@@ -677,3 +679,4 @@ when isMainModule:
   writeFile(expRoot / "resultados.csv", csvLines.join("\n") & "\n")
   writeFile(expRoot / "chave_global.txt", chaveLines.join("\n") & "\n")
   echo "Harness cientifico concluido: 12 pares avaliados."
+  sairCli(0)  # 141 se o consumidor fechou o pipe no meio

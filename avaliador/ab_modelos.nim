@@ -9,6 +9,7 @@
 ## CLI de tokens.py. Quando tokens.nim estiver pronto, basta compilar
 ## `tokens` no mesmo diretório; nenhum outro acoplamento existe.
 import std/[httpclient, json, net, os, osproc, streams, strutils, times]
+import ambiente  # pipe quebrado: stderr seguro + exit 141
 
 type Caso* = tuple[nome, corpo: string, esperado: JsonNode]
 
@@ -263,9 +264,10 @@ proc run*(server, model, folder: string, tasks: seq[Tarefa]) =
 when isMainModule:
   let args = commandLineParams()
   if args.len < 3:
-    stderr.writeLine("Uso: ab_modelos <server> <out> <modelo> [modelo...]")
-    quit(2)
+    escreverErro("Uso: ab_modelos <server> <out> <modelo> [modelo...]")
+    sairCli(2)
   let tasks = prepare()
   createDir(args[1])
   for model in args[2 .. ^1]:
     run(absolutePath(args[0]), absolutePath(model), args[1], tasks)
+  sairCli(0)  # 141 se o consumidor fechou o pipe no meio

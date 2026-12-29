@@ -227,7 +227,7 @@ when isMainModule:
         case p.key
         of "h", "help":
           printHelp()
-          quit(0)
+          sairCli(0)
         of "pedido":
           if p.val.len > 0: pedidoPath = p.val
           else:
@@ -296,8 +296,8 @@ when isMainModule:
       raise newException(ValueError, "--gate deve ser 'pass' ou 'fail'")
 
     if gate == "fail":
-      stderr.writeLine("GATE_FAIL: corrija falhas deterministicas antes de acionar o critico cego.")
-      quit(2)
+      escreverErro("GATE_FAIL: corrija falhas deterministicas antes de acionar o critico cego.")
+      sairCli(2)
 
     let pacote = montarPacote(pedidoPath, evidenciaPath, rodada, maxEvid)
     let fullDoc = pacote.fullDoc
@@ -317,7 +317,7 @@ when isMainModule:
         echo $(%*{"recorded": recorded, "audit_key": auditKey, "prefix_sha1": prefixSha1})
       else:
         echo &"CACHE_LOCAL_RECORDED: key={auditKey}"
-      quit(0)
+      sairCli(0)
 
     let savedVeredito = buscarVeredito(cacheDbPath, auditKey)
     if savedVeredito.len > 0:
@@ -340,7 +340,7 @@ when isMainModule:
         })
       else:
         echo "CACHE_LOCAL_HIT: " & savedVeredito
-      quit(3)
+      sairCli(3)
 
     if outPath.len > 0:
       gravarArquivoAtomico(outPath, fullDoc, "--out")
@@ -377,7 +377,8 @@ when isMainModule:
     else:
       echo &"Pacote cego gerado: {outPath} | prefix_bytes={prefixBytes} (~{prefixTokensEst} tokens, cache_eligible={cacheEligible}) | total_bytes={totalBytes}"
       if pacote.evidenciaCortados > 0:
-        stderr.writeLine(&"Aviso: evidencia truncada: cortados {pacote.evidenciaCortados} de {pacote.evidenciaBytes} bytes (limite {pacote.evidenciaMax}); aumente --max-evidencia/--evidencia-max para incluir o fim.")
+        escreverErro(&"Aviso: evidencia truncada: cortados {pacote.evidenciaCortados} de {pacote.evidenciaBytes} bytes (limite {pacote.evidenciaMax}); aumente --max-evidencia/--evidencia-max para incluir o fim.")
+    sairCli(0)  # 141 se o consumidor fechou o pipe no meio
   except CatchableError as e:
-    stderr.writeLine("Erro: " & e.msg)
-    quit(1)
+    escreverErro("Erro: " & e.msg)
+    sairCli(1)
