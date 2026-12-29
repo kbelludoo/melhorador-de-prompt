@@ -21,6 +21,67 @@ type
     sinaisQualidade*: seq[string]
     metricasReconhecidas*: seq[string]
 
+
+# Fonte unica dos termos vagos: avaliador, dicas do prompt e check --explain
+# usam exatamente esta lista (ciclo 4). Nao duplicar em outro arquivo.
+const TermosVagosLista* = [
+  "rápido", "rapido", "rápida", "rapida", "bonito", "bonita", "simples",
+  "leve", "moderno", "moderna", "liso", "eficiente", "otimizado", "otimizada",
+  "robusto", "robusta", "escalável", "escalavel", "escaláveis", "escalaveis",
+  "flexível", "flexivel", "flexíveis", "flexiveis",
+  "performático", "performatico", "performática", "performatica",
+  "responsivo", "responsiva", "genérico", "generico", "genérica", "generica",
+  "intuitivo", "intuitiva", "elegante", "inteligente",
+  "sofisticado", "sofisticada", "avançado", "avancado", "avançada", "avancada",
+  "poderoso", "poderosa", "eficaz", "bacana", "bonitinho",
+  "apropriado", "apropriada", "apropriadamente",
+  # antes so as dicas do prompt detectavam; agora o avaliador tambem pontua
+  "seguro", "segura", "seguros", "seguras", "barato", "barata", "baratos",
+  "baratas", "fácil", "facil", "fáceis", "faceis", "confiável", "confiavel",
+  "confiáveis", "confiaveis", "rápidos", "rapidos", "rápidas", "rapidas",
+  "otimizados", "otimizadas"
+]
+const TermosVagosFrases* = [
+  "melhor possível", "melhor possivel", "se possível", "se possivel",
+  "quando possível", "quando possivel", "máximo possível", "maximo possível",
+  "user-friendly", "user friendly", "da melhor forma", "da melhor maneira"
+]
+
+proc semAcento*(s: string): string =
+  result = s.toLowerAscii()
+  for (a, b) in [("á","a"),("à","a"),("â","a"),("ã","a"),("é","e"),("ê","e"),
+                 ("í","i"),("ó","o"),("ô","o"),("õ","o"),("ú","u"),("ç","c")]:
+    result = result.replace(a, b)
+
+proc sugestaoMetrica*(termo: string): string =
+  ## Termo vago -> metrica concreta sugerida para o ALVO (P1).
+  case semAcento(termo)
+  of "rapido", "rapida", "rapidos", "rapidas", "performatico", "performatica", "responsivo",
+     "responsiva", "liso", "otimizado", "otimizada", "otimizados", "otimizadas":
+    "tempo de resposta em ms/s com media, P99 e maximo (ex.: P99 <= 200 ms)"
+  of "robusto", "robusta", "confiavel", "confiaveis", "eficaz":
+    "defeitos graves <= 0 e taxa de erro em N casos (ex.: 0 falhas em 100 casos)"
+  of "simples", "facil", "faceis", "intuitivo", "intuitiva", "user-friendly",
+     "user friendly":
+    "numero de passos/cliques ate concluir a tarefa (ex.: <= 3 cliques)"
+  of "seguro", "segura", "seguros", "seguras":
+    "casos de ataque/abuso testados e bloqueados (ex.: 10 de 10 casos)"
+  of "barato", "barata", "baratos", "baratas":
+    "custo maximo em R$ por mes/uso (ex.: <= R$ 0, sem servico pago)"
+  of "bonito", "bonita", "bonitinho", "elegante":
+    "criterio visual verificavel (ex.: mockup aprovado, contraste >= 4,5:1)"
+  of "eficiente", "leve":
+    "consumo medido: memoria em MB, CPU ou tokens por execucao com teto"
+  of "escalavel", "escalaveis":
+    "carga suportada com numero (ex.: 1000 itens/usuarios sem passar do teto de tempo)"
+  of "moderno", "moderna", "sofisticado", "sofisticada", "avancado",
+     "avancada", "inteligente", "poderoso", "poderosa", "flexivel",
+     "flexiveis", "generico", "generica", "bacana", "apropriado",
+     "apropriada", "apropriadamente":
+    "comportamento observavel que prova isso, com numero ou caso de teste"
+  else:
+    "numero com unidade e limite (ex.: <= N em M casos)"
+
 proc stripBom(s: string): string =
   if s.startsWith("\xEF\xBB\xBF"):
     return s[3 .. ^1]
@@ -397,32 +458,12 @@ proc analyze(raw: string, path = ""): AvaliacaoResult =
   ])
   if hasCaixaPreta: verif += 10
 
-  # 3. Anti-vagueza (25 pts)
-  const vagueList = [
-    "rápido", "rapido", "bonito", "bonita", "simples", "leve",
-    "moderno", "moderna", "liso", "eficiente", "otimizado",
-    # cobertura ampliada: adjetivos de qualidade sem métrica objetiva
-    # (nenhum destes termos ocorre nos casos refinados da suíte)
-    "robusto", "robusta", "escalável", "escalavel", "escaláveis", "escalaveis",
-    "flexível", "flexivel", "flexíveis", "flexiveis",
-    "performático", "performatico", "performática", "performatica",
-    "responsivo", "responsiva", "genérico", "generico", "genérica", "generica",
-    "intuitivo", "intuitiva", "elegante", "inteligente",
-    "sofisticado", "sofisticada", "avançado", "avancado", "avançada", "avancada",
-    "poderoso", "poderosa", "eficaz", "bacana", "bonitinho",
-    "apropriado", "apropriada", "apropriadamente"
-  ]
-  # Hedges em frase (contêm espaço ou hífen, não são palavra única): checagem por substring.
-  const vaguePhrases = [
-    "melhor possível", "melhor possivel", "se possível", "se possivel",
-    "quando possível", "quando possivel", "máximo possível", "maximo possível",
-    "user-friendly", "user friendly", "da melhor forma", "da melhor maneira"
-  ]
+  # 3. Anti-vagueza (25 pts): lista unica no topo do arquivo.
   var foundVague = initOrderedSet[string]()
-  for v in vagueList:
+  for v in TermosVagosLista:
     if hasExactWord(lowerNoQuotes, v):
       foundVague.incl(v)
-  for p in vaguePhrases:
+  for p in TermosVagosFrases:
     if p in lowerNoQuotes:
       foundVague.incl(p)
 

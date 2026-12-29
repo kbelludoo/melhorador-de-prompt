@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Termos vagos unificados: lista unica no avaliador (seguro/barato/facil/confiavel/rapida/otimizada agora pontuam); prompt e check --explain sugerem a mesma metrica por termo.
+
 - `prompt "<pedido vago>"` aponta termos vagos detectados (rápido, robusto, seguro...) e sugere métrica concreta por termo, sem alterar o molde. Smoke test next/status com 2 rodadas e teste de `--sem-cache-fontes` sem rede.
 
 - Chave de cache do `bundle` agora inclui as fontes de pesquisa (fontes diferentes nao dao cache hit falso); `record --audit-key` grava o veredito na chave efetiva impressa pelo bundle. `bundle --pesquisa --nivel profunda` tambem anexa Wikipedia/Wikidata, igual ao comando `pesquisa`.

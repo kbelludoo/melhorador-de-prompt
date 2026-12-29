@@ -131,52 +131,10 @@ proc imprimirAvaliacao(res: AvaliacaoResult, asJson: bool) =
     for mn in res.menores: echo "  [MENOR] ", mn
 
 
-proc semAcento(s: string): string =
-  result = s.toLowerAscii()
-  for (a, b) in [("á","a"),("à","a"),("â","a"),("ã","a"),("é","e"),("ê","e"),
-                 ("í","i"),("ó","o"),("ô","o"),("õ","o"),("ú","u"),("ç","c")]:
-    result = result.replace(a, b)
-
-proc sugestaoMetrica(termo: string): string =
-  ## Termo vago -> metrica concreta sugerida para o ALVO (P1).
-  case semAcento(termo)
-  of "rapido", "rapida", "performatico", "performatica", "responsivo",
-     "responsiva", "liso", "otimizado", "otimizada":
-    "tempo de resposta em ms/s com media, P99 e maximo (ex.: P99 <= 200 ms)"
-  of "robusto", "robusta", "confiavel", "eficaz":
-    "defeitos graves <= 0 e taxa de erro em N casos (ex.: 0 falhas em 100 casos)"
-  of "simples", "facil", "intuitivo", "intuitiva", "user-friendly",
-     "user friendly":
-    "numero de passos/cliques ate concluir a tarefa (ex.: <= 3 cliques)"
-  of "seguro", "segura":
-    "casos de ataque/abuso testados e bloqueados (ex.: 10 de 10 casos)"
-  of "barato", "barata":
-    "custo maximo em R$ por mes/uso (ex.: <= R$ 0, sem servico pago)"
-  of "bonito", "bonita", "bonitinho", "elegante":
-    "criterio visual verificavel (ex.: mockup aprovado, contraste >= 4,5:1)"
-  of "eficiente", "leve":
-    "consumo medido: memoria em MB, CPU ou tokens por execucao com teto"
-  of "escalavel", "escalaveis":
-    "carga suportada com numero (ex.: 1000 itens/usuarios sem passar do teto de tempo)"
-  of "moderno", "moderna", "sofisticado", "sofisticada", "avancado",
-     "avancada", "inteligente", "poderoso", "poderosa", "flexivel",
-     "flexiveis", "generico", "generica", "bacana", "apropriado",
-     "apropriada", "apropriadamente":
-    "comportamento observavel que prova isso, com numero ou caso de teste"
-  else:
-    "numero com unidade e limite (ex.: <= N em M casos)"
-  # termos como seguro/barato/facil nao estao na lista do avaliador ainda;
-  # sao detectados aqui para a dica nao faltar.
-
 proc dicasTermosVagos(pedido: string): string =
   ## Secao de dicas separada do molde: nao altera o template gerado.
-  var termos = evaluateText(pedido).termosVagos
-  let baixo = " " & semAcento(pedido) & " "
-  for extra in ["seguro", "segura", "barato", "barata", "facil",
-                "confiavel", "rapida"]:
-    if (" " & extra & " " in baixo or " " & extra & "," in baixo or
-        " " & extra & "." in baixo) and extra notin termos:
-      termos.add(extra)
+  # Mesma lista do avaliador (fonte unica em avaliar_prompt.nim).
+  let termos = evaluateText(pedido).termosVagos
   if termos.len == 0: return ""
   result = "\n# Dicas: termos vagos detectados no pedido\n"
   result.add("# Troque cada termo por uma metrica no ALVO (P1):\n")
@@ -225,6 +183,10 @@ proc cmdCheck(o: Opcoes): int =
          " ancoradas | Placeholders: ", res.placeholdersNaoPreenchidos
     if res.metricasReconhecidas.len > 0:
       echo "Reconhecidas: ", res.metricasReconhecidas.join(", ")
+    if res.termosVagos.len > 0:
+      echo "Sugestoes de metrica por termo vago:"
+      for t in res.termosVagos:
+        echo "  - '", t, "' -> ", sugestaoMetrica(t)
   if res.nota < minNota or res.graves.len > 0:
     return 1
   return 0

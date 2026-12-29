@@ -153,6 +153,25 @@ suite "corretor-cego CLI":
     check limpo.code == 0
     check "Dicas: termos vagos" notin limpo.outp
 
+  test "termos vagos unificados: prompt e check --explain sugerem metrica":
+    # seguro/barato/facil/confiavel antes so apareciam nas dicas do prompt;
+    # agora a lista e unica e o avaliador tambem detecta.
+    let r = run(["prompt", "faz algo seguro, barato, fácil e confiável"])
+    check r.code == 0
+    check "Dicas: termos vagos" in r.outp
+    for termo in ["seguro", "barato", "fácil", "confiável"]:
+      check termo in r.outp
+    check "casos de ataque" in r.outp
+    check "custo maximo" in r.outp
+    let pedido = tmpDir / "pedido-vago-ciclo4.md"
+    writeFile(pedido, "VISAO\nSistema seguro e barato para todos.\n")
+    let c = run(["check", pedido, "--explain"])
+    check "Termos vagos:" in c.outp
+    check "seguro" in c.outp
+    check "Sugestoes de metrica por termo vago:" in c.outp
+    check "casos de ataque" in c.outp
+    check "custo maximo" in c.outp
+
   test "record cria rodadas em pasta nova e smoke next/status 2 rodadas":
     let dir = getTempDir() / "corretor-cego-teste-ciclo3"
     removeDir(dir)
