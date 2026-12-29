@@ -1,4 +1,4 @@
-# Medição do roteiro do caso 07 — par 1 (ciclo 8)
+# Medição do roteiro do caso 07 — 3 pares (ciclos 8 e 9)
 
 Roteiros do par 1 (`c07-p1-a` vago, `c07-p1-b` refinado, em
 `resultados/ab-06-07/entregas/`) medidos contra o alvo do pedido
@@ -50,4 +50,83 @@ cabe; com centavos, estoura).
 
 Limites: medição de roteiro, não de vídeo. Duração real, tamanho
 do arquivo (≤ 50 MB), retenção e crítico cego só existem depois
-de gravar; só o par 1 foi medido.
+de gravar. (Pares 2 e 3 medidos no ciclo 9, abaixo.)
+
+## Pares 2 e 3 medidos (ciclo 9)
+
+Mesma premissa do par 1: fala a 150 palavras/min (2,5 palavras/s),
+sem pausas, placeholders contados literalmente
+(`[BENEFÍCIO PRINCIPAL]` = 2 palavras, `[PREÇO DO ANÚNCIO]` = 3).
+
+### Totais
+
+| Par | Braço | Duração declarada | Palavras de fala | Fala estimada | Maior legenda |
+|---|---|---|---|---|---|
+| 2 | vago | 30 s (3+5+8+6+4+4) | 31 | 12,4 s | 5 palavras |
+| 2 | refinado | 30 s (2+4+4+6+5+5+4) | 45 | 18,0 s | 4 palavras |
+| 3 | vago | 35 s (3+5+10+8+9) | 70 | 28,0 s | 5 palavras |
+| 3 | refinado | 30 s (2+4+4+5+5+4+3+3) | 44 | 17,6 s | 6 palavras (literal, no limite) |
+
+### Veredito por critério
+
+| Critério | P2 vago | P2 refinado | P3 vago | P3 refinado |
+|---|---|---|---|---|
+| Duração 25–35 s | ✅ 30 s | ✅ 30 s | ✅ 35 s (no teto) | ✅ 30 s |
+| Produto em uso até 2 s | ❌ uso só aos 8 s | ✅ 0–2 s (alternativa ⚠️: uso em 2–4 s) | ✅ abre em uso (0–3 s) | ✅ 0–2 s |
+| Benefício até 10 s, 2+ ângulos | ⚠️ uso aos 8 s, benefício nunca nomeado, 1 enquadramento | ✅ 2–6 s lateral + 6–10 s close de cima | ⚠️ resultado no gancho, benefício nomeado só em 8–18 s, sem ângulos | ✅ 2–6 s lateral + 6–10 s close |
+| Legenda ≤ 6 palavras | ✅ máx. 5 | ✅ máx. 4 | ✅ máx. 5 | ✅ máx. 6 literal |
+| Nunca parada > 3 s | ⚠️ ação não descrita em 3 cenas; 4 s de destaque sem fala | ✅ ação nas 7 cenas | ⚠️ cenas de 5 s e 9 s admitem opção estática | ✅ ação nas 8 cenas |
+| Fala cabe nas cenas | ✅, mas cena final exata (folga 0,0 s) | ❌ cena final estoura 0,8 s (12 palavras em 4 s) | ❌ cenas 1–2 estouram 0,2 s e 0,6 s | ⚠️ cena 1 folga zero; cena final estoura 0,2 s |
+| Preço + CTA no fim | ⚠️ CTA sim; preço só "se houver", nunca falado | ⚠️ preço+CTA presentes, fala não cabe | ❌ CTA sim; preço ausente | ✅ preço falado/escrito + CTA (27–30 s) |
+| Tabela + abertura alternativa | ❌ sem tabela completa, sem ângulo, sem alternativa | ⚠️ tabela completa; alternativa tem furo 0:04–0:10 (6 s p/ cena de 4 s) | ❌ sem tabela, sem ângulo, sem alternativa | ✅ tabela completa + alternativa com métrica de retenção |
+
+Pontos frágeis medidos:
+
+- **Refinado p2, cena final:** fora o preço são 9 palavras fixas em
+  cena de 4 s (capacidade 10): o preço falado teria teto de
+  1 palavra. Preço natural ("cento e três reais", 4) estoura 1,2 s.
+  É o defeito central do par — o refinado p1 cabia, este não.
+- **Refinado p3, cena final:** 5 palavras fixas em 3 s
+  (capacidade 7,5): preço falado com teto de 2 palavras; o próprio
+  placeholder de 3 já estoura 0,2 s. Esticar para 30,2 s seguiria
+  no alvo, mas quebra o tempo declarado da cena.
+- **Refinado p2, abertura alternativa:** substitui os 4 primeiros
+  segundos e manda entrar "Benefício (ângulo 2)" aos 0:04 mantendo
+  a demonstração em 0:10–0:16: sobram 6 s para cena de 4 s (ou
+  buraco de 2 s), e o uso até 2 s deixa de ser cravado.
+- **Vago p3:** acerta o que o vago p1 errava (abre em uso, duração
+  no alvo), mas a fala do gancho não cabe nas próprias cenas e
+  preço/ângulos/tabela continuam ausentes. Legenda sugerida do
+  anúncio tem 25 palavras num bloco, sem instrução de quebra.
+- **Vago p2:** fala rala (12,4 s em 30 s, duas cenas sem fala) e
+  cena final com folga zero.
+
+## Placar dos 3 pares (critérios plenos ✅ de 8 por roteiro)
+
+| Par | Vago | Refinado |
+|---|---:|---:|
+| 1 | 2/8 | 8/8 |
+| 2 | 3/8 | 5/8 |
+| 3 | 3/8 | 7/8 |
+| **Total** | **8/24** | **20/24** |
+
+Por critério: produto em uso até 2 s — vago 1/3, refinado 3/3;
+preço garantido no fim — vago 0/3, refinado 3/3 no conteúdo (mas
+com estouro de fala nos pares 2 e 3); tabela + alternativa —
+vago 0/3, refinado 2/3 plenos. Onde o refinado **não** vence:
+fala cabendo em todas as cenas — 1/3 pleno nos dois braços
+(vago: indeterminada, exata, estoura; refinado: exata, estoura
+0,8 s, estoura 0,2 s). Duração declarada também não separa:
+30/30/35 s no vago contra 30/30/30 s no refinado.
+
+Leitura honesta: o pedido refinado entrega roteiro que cumpre o
+alvo de conteúdo (uso cedo, benefício com ângulos, preço, tabela)
+nos 3 pares, mas a cena do preço nasce apertada nos 3 — folga de
+0,6 s no p1, estouro de 0,8 s no p2 e de 0,2 s no p3, sempre com
+placeholder literal. Quem gravar precisa cortar palavras do CTA ou
+alongar a cena final; o roteiro refinado não resolve isso sozinho.
+
+Limites: medição de roteiro, não de vídeo gravado. Duração real,
+arquivo ≤ 50 MB, retenção e crítico cego só existem depois de
+gravar; sem pausas na premissa, estouros reais tendem a ser
+maiores; placeholders preenchidos mudam os encaixes apertados.
