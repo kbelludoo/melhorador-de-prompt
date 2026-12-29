@@ -26,9 +26,12 @@ Consulte [regras, resultados e limites](biblioteca/otimizacao-semantica/README.m
 ./bin/corretor-cego pesquisa "Nim programming language latest version" --max 5
 ./bin/corretor-cego pesquisa "consulta" --json --out fontes.json
 ./bin/corretor-cego bundle --pedido pedido.md --evidencia evidencia.txt --rodada 1 --pesquisa "consulta"
+./bin/corretor-cego prompt "faca um Uno 94" --pesquisa --nivel profunda
 ```
 
 Busca fontes reais sem chave de API (Bing RSS, via curl/wget do sistema) e devolve título, URL e trecho numerados, para citar como evidência no pedido ou no pacote do crítico cego. Fonte é evidência citada, não verdade: confira a URL antes de afirmar. Sem rede, o comando falha com erro claro e exit 1.
+
+Pedido curto não precisa explicar o que já existe informação: `prompt "faca um Uno 94" --pesquisa` procura o assunto (sem valor, a consulta é o próprio pedido; `--pesquisa "consulta"` sobrescreve) e anexa as fontes ao molde como **referência, não requisito** — número de fonte só entra no ALVO/ESCOPO citando a URL, e o que nenhuma fonte disser continua pergunta. As dicas de métrica dos termos vagos vêm junto. Fontes ficam em cache por 6 horas; `--sem-cache-fontes` força rede.
 
 Parâmetros: `--nivel rapida|profunda` (profunda lê as páginas e soma Wikipedia/Wikidata, incluindo versão estável com data), `--mercado en-US|pt-BR`, `--max N`, `--json`, `--out arquivo`.
 

@@ -1,7 +1,9 @@
 ## corretor-cego — CLI unica do Protocolo Corretor Cego.
 ##
 ## Comandos (contrato em protocolo/PROTOCOLO-CEGO.md, secao 6):
-##   prompt "<pedido>" [--out arquivo]   gera o template refinado p/ preencher
+##   prompt "<pedido>" [--out arquivo] [--pesquisa ["<consulta>"]]
+##          [--nivel rapida|profunda]  gera o template; com --pesquisa,
+##          anexa fontes do assunto como referencia (nao requisito)
 ##   check <arquivo> [--json] [--min N]  pontua um prompt (0-100), exit 1 se reprovar
 ##   bundle --pedido X --evidencia Y --rodada N [--out Z] [--gate pass|fail]
 ##          [--cache-db arquivo] [--json-stats]
@@ -25,7 +27,9 @@ proc ajuda() =
   echo """corretor-cego """ & Versao & """ — Protocolo Corretor Cego
 
 Uso:
-  corretor-cego prompt "<pedido>" [--out pedido-refinado.md]
+  corretor-cego prompt "<pedido curto>" [--out pedido-refinado.md]
+                       [--pesquisa ["<consulta>"]] [--nivel rapida|profunda]
+                       [--mercado en-US] [--max 5] [--sem-cache-fontes]
   corretor-cego check <arquivo|-> [--json] [--min 80] [--explain]
   corretor-cego bundle --pedido X --evidencia Y --rodada N [--out pacote.md]
                        [--gate pass|fail] [--cache-db vereditos.jsonl] [--json-stats]
@@ -56,6 +60,11 @@ proc parseOpcoes(args: seq[string]): Opcoes =
       if eq >= 0:
         result.pares.add((corpo[0 ..< eq], corpo[eq + 1 .. ^1]))
       elif corpo in ["json", "json-stats", "help", "explain", "profundo", "sem-cache-fontes"]:
+        result.flags.add(corpo)
+      elif corpo == "pesquisa" and
+           (i + 1 >= args.len or args[i + 1].startsWith("--")):
+        # --pesquisa sem valor (prompt): a consulta e o proprio pedido.
+        # Com valor (bundle/record/prompt): consulta explicita.
         result.flags.add(corpo)
       else:
         if i + 1 >= args.len:
@@ -141,12 +150,32 @@ proc dicasTermosVagos(pedido: string): string =
   for t in termos:
     result.add("# - '" & t & "' -> " & sugestaoMetrica(t) & "\n")
 
+proc fontesDasOpcoes(o: Opcoes, consulta: string): seq[Fonte]
+
 proc cmdPrompt(o: Opcoes): int =
   if o.pos.len == 0:
-    stderr.writeLine("Erro: informe o pedido. Uso: corretor-cego prompt \"<pedido>\" [--out arquivo]")
+    stderr.writeLine("Erro: informe o pedido. Uso: corretor-cego prompt \"<pedido>\" [--out arquivo] [--pesquisa]")
     return 1
   let pedido = o.pos.join(" ")
-  let texto = templateRefinado(pedido)
+  var texto = templateRefinado(pedido)
+  # Pedido curto ("faca um Uno 94"): --pesquisa procura o assunto e
+  # anexa as fontes como referencia p/ parametrizar metricas, sem o
+  # usuario explicar o que ja existe informacao. Sem valor, a
+  # consulta e o proprio pedido; com valor, e a consulta dada.
+  let querPesquisa = "pesquisa" in o.flags or o.opt("pesquisa").len > 0
+  if querPesquisa:
+    let consulta = if o.opt("pesquisa").len > 0: o.opt("pesquisa")
+                   else: pedido
+    try:
+      let fontes = fontesDasOpcoes(o, consulta)
+      if fontes.len == 0:
+        stderr.writeLine("Erro: nenhum resultado para: " & consulta)
+        return 1
+      texto = anexarFontesReferencia(texto, consulta, fontes)
+    except CatchableError as e:
+      stderr.writeLine("Erro: " & e.msg)
+      return 1
+  let dicas = dicasTermosVagos(pedido)
   let outPath = o.opt("out")
   if outPath.len > 0:
     if parentDir(outPath).len > 0: createDir(parentDir(outPath))
@@ -156,11 +185,9 @@ proc cmdPrompt(o: Opcoes): int =
     echo "Preencha os trechos <...> e rode: corretor-cego check ", outPath
     stderr.writeLine("Nota do molde ainda sem preencher: " & $res.nota &
                      "/100 (sobe conforme as secoes ganham conteudo e metricas)")
-    let dicas = dicasTermosVagos(pedido)
     if dicas.len > 0: echo dicas
   else:
     echo texto
-    let dicas = dicasTermosVagos(pedido)
     if dicas.len > 0: echo dicas
   return 0
 
