@@ -227,7 +227,8 @@ proc relevant(text: string): string =
   for line in text.splitLines:
     let clean = strutils.strip(line, chars = {' ', '\t', '-', '*', '#'})
     if clean.startsWith("exemplo") or clean.startsWith("ignorar:") or
-        clean.startsWith("descartado:") or clean.startsWith(">"): continue
+        clean.startsWith("descartado:") or clean.startsWith(">") or
+        clean.startsWith("sugestao (nao e requisito)"): continue
     let cut = line.find("exemplo descartado:")
     result.add(if cut < 0: line else: line[0..<cut])
     result.add '\n'
@@ -583,13 +584,17 @@ proc evaluateText*(texto: string, origem = "<stdin>"): AvaliacaoResult =
   analyze(stripBom(texto), origem)
 
 proc report*(res: AvaliacaoResult): JsonNode =
+  var sugestoes = newJArray()
+  for t in res.termosVagos:
+    sugestoes.add(%*{"termo": t, "metrica_sugerida": sugestaoMetrica(t)})
   %*{"arquivo":res.arquivo, "nota":res.nota, "estrutura":res.estrutura,
      "verificabilidade":res.verificabilidade, "anti_vagueza":res.antiVagueza,
      "metricas_count":res.metricasCount, "metricas_ancoradas":res.ancoradas,
      "secoes_sem_conteudo":res.secoesSemConteudo, "placeholders_nao_preenchidos":res.placeholdersNaoPreenchidos, "termos_vagos":res.termosVagos,
      "graves":res.graves, "medios":res.medios, "menores":res.menores,
      "cache_higiene_ok":res.cacheHigieneOk, "cache_aviso":res.cacheAviso,
-     "sinais_qualidade":res.sinaisQualidade, "metricas_reconhecidas":res.metricasReconhecidas}
+     "sinais_qualidade":res.sinaisQualidade, "metricas_reconhecidas":res.metricasReconhecidas,
+     "sugestoes_termos_vagos":sugestoes}
 
 proc refine*(raw: string): JsonNode =
   if strutils.strip(raw).len == 0 or validateUtf8(raw) != -1:
@@ -622,6 +627,9 @@ proc refine*(raw: string): JsonNode =
       draft.add("\nPRONTO QUANDO\nCada requisito tiver evidência de caixa-preta aprovada e nenhum defeito grave ou médio restar; registre pendências sem afirmar conclusão.")
     if before.termosVagos.len > 0:
       draft.add("\nAntes de executar, confirme o significado de: " & before.termosVagos.join(", ") & ".")
+      for t in before.termosVagos:
+        draft.add("\n# Sugestao (nao e requisito): '" & t & "' -> " &
+                  sugestaoMetrica(t) & ". Confirme o numero antes de virar ALVO.")
     if before.ancoradas > 0:
       draft.add("\nCompare os valores observados com os limites indicados no pedido.")
   let after = analyze(draft)
