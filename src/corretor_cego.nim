@@ -88,9 +88,11 @@ conflitos, tamanho): componentes - penalidades = nota.
 Rigor (prompt/melhorar, padrao = molde completo de sempre):
 --rigor leve gera molde curto p/ pedido simples e reversivel
 (VISAO, ALVO com numero, VERIFICACAO, PRONTO QUANDO e CORTE/
-NAO-OBJETIVOS em 1 linha); --rigor autonomo gera o molde
-completo + ORCAMENTO (teto de rodadas padrao 3, teto de
-custo/tempo a preencher, parada no teto ou apos 2 rodadas sem
+NAO-OBJETIVOS em 1 linha; com pesquisa, no maximo 1 fato citado
+curto, sem ESCOPO nem lista de referencias); --rigor autonomo
+gera o molde completo + ORCAMENTO (teto de rodadas padrao 3,
+teto de custo/tempo a preencher, parada no teto ou apos 2
+rodadas sem
 melhorar o pior item reportando nao-pronto, prioridade em
 conflito e corte explicitos). Leve/autonomo levam marcador
 "RIGOR: ..." na 1a linha: o check avalia o leve so pelas 5
@@ -109,7 +111,16 @@ prefere a frase que cita o termo (1994, 29 polegadas); se
 nenhuma fonte trouxer a frase, 1 busca complementar especifica
 (ex.: "Fiat Uno 1994 ficha tecnica") divide o mesmo teto e usa
 cache proprio; sem achar, o fato generico fica marcado como
-referencia com o limite registrado, sem inventar.
+referencia com o limite registrado, sem inventar. Numero de
+quantidade ("12 pessoas", "5000 reais", "300g", "60kg") nao e
+termo especifico: nao dispara busca complementar nem aviso de
+limite, e a consulta mantem a quantidade do fim do pedido
+(teto de 10 termos do assunto depois da limpeza). Verbo
+imperativo do pedido ("escolha", "abra", "compre") sai da
+consulta e palavra generica de dinheiro/formato ("investimento",
+"orcamento", "preco"), possessivo ("meu") e unidade de medida
+("kg", "ano", "litro") nao provam assunto: artigo de definicao
+generica nao entra como fato do ESCOPO nem nas referencias.
 
 Opcao desconhecida (typo tipo --outt), argumento a mais e numero
 fora da faixa (--min 0..100, --max >= 1) sao erro exit 1 com a
@@ -345,7 +356,14 @@ proc cmdPrompt(o: Opcoes): int =
              else: "--nivel profunda, que le Wikipedia/Wikidata, " &
                    "ou --mercado pt-BR)"))
         else:
-          texto = comFontesReferencia(texto, consulta, fontes)
+          texto = comFontesReferencia(texto, consulta, fontes,
+                                      leve = rigor == "leve")
+          if rigor == "leve" and
+              "# Referencia a confirmar" notin texto:
+            # Fonte achada mas nenhuma serve de fato do leve:
+            # aviso honesto em 1 linha, molde segue curto.
+            escreverErro("Aviso: nenhuma fonte do assunto para: " &
+              consulta & "; molde leve gerado sem fato citado")
       except ValueError as e:
         # --nivel/--max/--timeout-pesquisa invalido continua erro.
         escreverErro("Erro: " & e.msg)
@@ -355,7 +373,8 @@ proc cmdPrompt(o: Opcoes): int =
         # igual check/refine (antes o prompt perdia o molde).
         escreverErro("Aviso: pesquisa nao respondeu (" & e.msg &
           "); molde gerado sem referencias")
-  let dicas = formatarDicas(dicasTermosVagos(pedido))
+  let dicas = formatarDicas(dicasTermosVagos(pedido),
+                            leve = rigor == "leve")
   let outPath = o.opt("out")
   if outPath.len > 0:
     gravarArquivoAtomico(outPath, texto, "--out")
@@ -367,7 +386,13 @@ proc cmdPrompt(o: Opcoes): int =
     echo "Preencha os trechos <...> e rode: corretor-cego check ", outPath
     escreverErro("Nota do molde ainda sem preencher: " & $res.nota &
                      "/100 (sobe conforme as secoes ganham conteudo e metricas)")
-    if dicas.len > 0: echo dicas
+    if dicas.len > 0:
+      if rigor == "leve": stdout.write(dicas) else: echo dicas
+  elif rigor == "leve":
+    # Saida total do leve <= 20 linhas (ciclo 56 r2): molde sem
+    # brancos + dicas em 1 linha, sem linha vazia do echo.
+    stdout.write(texto)
+    if dicas.len > 0: stdout.write(dicas)
   else:
     echo texto
     if dicas.len > 0: echo dicas
@@ -423,11 +448,48 @@ proc cmdMelhorar(o: Opcoes): int =
   let texto = r.molde
   let fontes = r.fontes
   let aviso = r.aviso
-  let dicas = formatarDicas(r.dicas)
+  let dicas = formatarDicas(r.dicas, leve = r.rigor == "leve")
   let res = r.avaliacao
   # Fonte unica: a lista e a contagem sao as do avaliador
   # (listarPlaceholders), iguais as do check --json do molde.
   let faltam = res.placeholdersLista
+  if r.rigor == "leve":
+    # Resumo do leve em no maximo 4 linhas (ciclo 56 r2): sem
+    # repetir os placeholders que ja estao no molde, p/ a saida
+    # total (consulta + molde + fato + dicas + aviso + resumo)
+    # caber no teto de 20 linhas. Nota e conta iguais as de
+    # sempre; fato continua referencia, sem inflar.
+    var resumoLeve = "# Resumo do melhorar (nao faz parte do " &
+      "molde) | # Rigor: leve (molde curto; o check avalia as " &
+      "5 partes do leve)\n"
+    if fontes.len > 0:
+      resumoLeve.add("# Pesquisa: 1 fato citado curto do " &
+        "assunto como referencia a confirmar (sem lista de " &
+        "referencias; nao e requisito)\n")
+    if aviso.len > 0:
+      resumoLeve.add("# " & aviso & "\n")
+    resumoLeve.add("# Nota do molde ainda sem preencher: " &
+      resumoNota(res) & " (sobe conforme voce preenche e poe " &
+      "metricas) | Falta preencher: " & $faltam.len &
+      " placeholder(s) <...>")
+    # Ciclo 58: secoes ONDE o placeholder esta, nao as secoes
+    # sem conteudo minimo (outra lista; citava VISAO preenchida
+    # e omitia ENTREGAS/AMBIENTE/ORCAMENTO no padrao/autonomo).
+    if res.secoesComPlaceholder.len > 0:
+      resumoLeve.add(" nas secoes: " &
+                     res.secoesComPlaceholder.join(", "))
+    resumoLeve.add("\n# Proximo passo: preencha os <...> e " &
+      "rode: corretor-cego check <arquivo> (meta: nota >= 80, " &
+      "0 graves)\n")
+    let outLeve = o.opt("out")
+    if outLeve.len > 0:
+      gravarArquivoAtomico(outLeve, texto, "--out")
+      echo "Template gerado: ", outLeve
+    else:
+      stdout.write(texto)
+    if dicas.len > 0: stdout.write(dicas)
+    stdout.write(resumoLeve)
+    return 0
   var resumo = "\n# Resumo do melhorar (nao faz parte do molde)\n"
   if r.rigor != "padrao":
     resumo.add("# Rigor: " & r.rigor &
@@ -436,10 +498,18 @@ proc cmdMelhorar(o: Opcoes): int =
        else:
          " (molde completo + ORCAMENTO com teto e parada)\n"))
   if fontes.len > 0:
-    resumo.add("# Pesquisa: " & $fontes.len &
-      " fonte(s) do assunto citadas no ESCOPO como referencia a " &
-      "confirmar (nao sao requisitos; confirme e reescreva sem o " &
-      "prefixo para virar requisito)\n")
+    if r.rigor == "leve":
+      resumo.add("# Pesquisa: 1 fato citado curto do assunto " &
+        "como referencia a confirmar (sem lista de referencias; " &
+        "nao e requisito)\n")
+    else:
+      # Contagem honesta (ciclo 55): fontes.len e a lista de
+      # referencias; no ESCOPO entram no maximo 3 fatos. Antes o
+      # resumo dizia "6 fonte(s) citadas no ESCOPO" com 3 fatos.
+      resumo.add("# Pesquisa: " & $fontes.len &
+        " fonte(s) do assunto nas referencias, com fato citado no " &
+        "ESCOPO como referencia a confirmar (nao sao requisitos; " &
+        "confirme e reescreva sem o prefixo para virar requisito)\n")
   elif aviso.len > 0:
     resumo.add("# " & aviso & "\n")
   resumo.add("# Nota do molde ainda sem preencher: " &
@@ -447,8 +517,9 @@ proc cmdMelhorar(o: Opcoes): int =
     " (sobe conforme voce preenche e poe metricas)\n")
   resumo.add("# Falta preencher: " & $faltam.len &
     " placeholder(s) <...>")
-  if res.secoesSemConteudo.len > 0:
-    resumo.add(" nas secoes: " & res.secoesSemConteudo.join(", "))
+  if res.secoesComPlaceholder.len > 0:
+    resumo.add(" nas secoes: " &
+               res.secoesComPlaceholder.join(", "))
   resumo.add("\n")
   for trecho in faltam:
     resumo.add("#   - " & trecho & "\n")

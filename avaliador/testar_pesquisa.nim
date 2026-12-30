@@ -2,6 +2,7 @@
 ## formatacao Markdown/JSON. A busca real e manual (fora da CI).
 import std/[unittest, strutils, json, os, net, times, monotimes]
 import pesquisa
+import melhorar
 import montar_pacote_cego
 import avaliar_prompt
 import ambiente
@@ -315,6 +316,41 @@ suite "pesquisa (parser e formatacao, sem rede)":
     check consultaDoPedido("") == ""
     check consultaDoPedido("PRIORIDADES\n1. desempenho\n") ==
       "1 desempenho"  # sem VISAO, 1a linha util (limite conhecido)
+    # Ciclo 55 (uso real): teto de 10 palavras brutas comia a
+    # quantidade do fim e o verbo "planeje" ficava na consulta.
+    check consultaDoPedido(
+      "monte uma receita de bolo de cenoura para 12 pessoas " &
+      "com 300g de farinha") ==
+      "receita bolo cenoura 12 pessoas 300g farinha"
+    check consultaDoPedido(
+      "planeje uma viagem para Lisboa com orcamento de 5000 " &
+      "reais em 7 dias") ==
+      "viagem Lisboa orcamento 5000 reais 7 dias"
+    check consultaDoPedido(
+      "monte um treino de agachamento com 60kg para iniciantes") ==
+      "treino agachamento 60kg iniciantes"
+    # Ciclo 56 (uso real): verbo imperativo novo ("escolha",
+    # "abra") ficava na consulta e "ate" tambem; estudo leve e
+    # negocio autonomo mantem prazo/valor/quantidade.
+    check consultaDoPedido(
+      "escolha um celular Samsung Galaxy A55 com 256GB por ate " &
+      "2000 reais") ==
+      "celular Samsung Galaxy A55 256GB 2000 reais"
+    check consultaDoPedido(
+      "monte um plano de estudo de matematica para o ENEM em " &
+      "30 dias") == "plano estudo matematica ENEM 30 dias"
+    check consultaDoPedido(
+      "abra uma barbearia no bairro com investimento de 15000 " &
+      "reais e 2 cadeiras") ==
+      "barbearia bairro investimento 15000 reais 2 cadeiras"
+    check not temAssuntoConsulta("escolha um")
+    check not temAssuntoConsulta("abra uma")
+    # Teto continua existindo, em termos do assunto: VISAO longa
+    # nao vira consulta inteira.
+    check consultaDoPedido(
+      "monte um servidor http nim com cache filas workers logs " &
+      "metricas testes deploy backup monitoria alertas extras")
+      .splitWhitespace().len == 10
 
   test "comFontesReferencia nao infla nota, metricas nem placeholders":
     let refinado = "[VISAO] monte uma bicicleta aro 29\n\n" &
@@ -489,6 +525,96 @@ suite "pesquisa (parser e formatacao, sem rede)":
             url: "https://exemplo.invalid/uno94",
             trecho: "O Uno 1994 tem motor 1.0")], "Uno 94")
     check precisaBuscaComplementar(@[], "bicicleta aro 29")
+    # Ciclo 55 (uso real): numero de quantidade/orcamento nao e
+    # termo especifico -- sem busca complementar "ficha tecnica"
+    # nem aviso falso; modelo/ano/medida continuam especificos.
+    check termosEspecificos(
+      "receita bolo cenoura 12 pessoas 300g farinha").len == 0
+    check termosEspecificos(
+      "viagem Lisboa orcamento 5000 reais 7 dias").len == 0
+    check termosEspecificos("viagem Lisboa 5.000 reais").len == 0
+    check termosEspecificos("treino agachamento 60kg iniciantes").len == 0
+    check consultaComplementar(
+      "receita bolo cenoura 12 pessoas 300g farinha") == ""
+    check not precisaBuscaComplementar(@[],
+      "viagem Lisboa orcamento 5000 reais 7 dias")
+    check termosEspecificos("Uno 94") == @["1994", "94"]
+    check termosEspecificos("iphone 15") == @["15"]
+    check termosEspecificos("bicicleta aro 29").len == 5
+    # ESCOPO da viagem: fato bom entra sem aviso de limite falso
+    # e o artigo de definicao de "Orcamento" fica fora das
+    # referencias (generico, igual "plano"/"receita").
+    let moldeViagem = "ESCOPO / CENA\n- <itens concretos>\n\n" &
+      "INTERFACES / CONTROLES\n"
+    let fontesViagem = @[
+      Fonte(titulo: "Quanto custa uma viagem para Lisboa",
+            url: "https://exemplo.invalid/lisboa",
+            trecho: "viagem para Lisboa com R$ 5.000 por pessoa " &
+                    "em 7 dias, com voo e hospedagem"),
+      Fonte(titulo: "Orcamento (Wikipedia pt)",
+            url: "https://pt.wikipedia.org/wiki/Orcamento",
+            trecho: "Orcamento e a parte de um plano financeiro " &
+                    "estrategico que compreende a previsao de " &
+                    "receitas e despesas futuras")]
+    let docViagem = prePreencherEscopo(moldeViagem, fontesViagem,
+      "viagem Lisboa orcamento 5000 reais 7 dias")
+    check "R$ 5.000 por pessoa" in docViagem
+    check "Limite da pesquisa" notin docViagem
+    let refsViagem = filtrarFontesCobertura(fontesViagem,
+      "viagem Lisboa orcamento 5000 reais 7 dias")
+    check refsViagem.len == 1
+    check refsViagem[0].titulo == "Quanto custa uma viagem para Lisboa"
+    # Ciclo 56 (uso real): definicao generica de "Escolha" (verbo
+    # do pedido) e de "Investimento" (palavra de dinheiro, a mais
+    # longa da consulta) entrava como fato do ESCOPO e referencia;
+    # fonte do assunto continua entrando e modelo continua
+    # especifico (a55), quantidade nao (2000 reais, 30 dias).
+    check termosEspecificos(
+      "celular Samsung Galaxy A55 256GB 2000 reais").len > 0
+    check termosEspecificos("plano estudo matematica ENEM 30 dias").len == 0
+    check termosEspecificos(
+      "barbearia bairro investimento 15000 reais 2 cadeiras").len == 0
+    let fontesProduto = @[
+      Fonte(titulo: "Escolha (Wikipedia pt)",
+            url: "https://pt.wikipedia.org/wiki/Escolha",
+            trecho: "Escolha ou alternativa consiste num processo " &
+                    "mental de pensamento envolvendo o julgamento " &
+                    "dos meritos de multiplas opinioes"),
+      Fonte(titulo: "Samsung Galaxy A55 ficha tecnica",
+            url: "https://exemplo.invalid/galaxy-a55",
+            trecho: "O Samsung Galaxy A55 tem 256GB de " &
+                    "armazenamento e tela de 6,6 polegadas")]
+    let docProduto = prePreencherEscopo(moldeViagem, fontesProduto,
+      "celular Samsung Galaxy A55 256GB 2000 reais")
+    check "Galaxy A55 tem 256GB" in docProduto
+    check "processo mental" notin docProduto
+    let refsProduto = filtrarFontesCobertura(fontesProduto,
+      "celular Samsung Galaxy A55 256GB 2000 reais")
+    check refsProduto.len == 1
+    check refsProduto[0].titulo == "Samsung Galaxy A55 ficha tecnica"
+    let fontesNegocio = @[
+      Fonte(titulo: "Investimento (Wikipedia pt)",
+            url: "https://pt.wikipedia.org/wiki/Investimento",
+            trecho: "Em economia, investimento e a aplicacao de " &
+                    "capital com a expectativa de um beneficio futuro"),
+      Fonte(titulo: "Quanto custa abrir uma barbearia",
+            url: "https://exemplo.invalid/barbearia",
+            trecho: "Abrir uma barbearia no bairro com 2 cadeiras " &
+                    "custa a partir de R$ 15.000 com equipamentos")]
+    let docNegocio = prePreencherEscopo(moldeViagem, fontesNegocio,
+      "barbearia bairro investimento 15000 reais 2 cadeiras")
+    check "barbearia no bairro com 2 cadeiras" in docNegocio
+    check "aplicacao de capital" notin docNegocio
+    let refsNegocio = filtrarFontesCobertura(fontesNegocio,
+      "barbearia bairro investimento 15000 reais 2 cadeiras")
+    check refsNegocio.len == 1
+    check refsNegocio[0].titulo == "Quanto custa abrir uma barbearia"
+    # So a definicao generica: nenhuma fonte do assunto, sem fato
+    # inventado no ESCOPO.
+    check filtrarFontesCobertura(@[fontesProduto[0]],
+      "celular Samsung Galaxy A55 256GB 2000 reais").len == 0
+    check filtrarFontesCobertura(@[fontesNegocio[0]],
+      "barbearia bairro investimento 15000 reais 2 cadeiras").len == 0
 
   test "ESCOPO prefere frase especifica de fontes mistas sem rede":
     let molde = "ESCOPO / CENA\n- <itens concretos>\n\nINTERFACES / CONTROLES\n"
@@ -628,6 +754,583 @@ suite "pesquisa (parser e formatacao, sem rede)":
     writeFile(caminho, "lixo nao-json")
     check not cacheComplementarVazio(caminho, agora = 1_000_100.0)
     removeDir(dir)
+
+  test "ciclo54: numero/generico sozinho nao entra, betta nao cai":
+    # Uso real: "monte um plano de aquario 40 litros pra betta"
+    # trazia "Plano, Texas" (casou o generico "plano" + o numero
+    # 40) e aquario generico sem betta no ESCOPO.
+    let pedido = "monte um plano de aquario 40 litros pra betta"
+    check consultaDoPedidoCurto(pedido) ==
+          "plano aquario 40 litros betta"
+    check limparConsulta(pedido) == "plano aquario 40 litros betta"
+    check termosObrigatorios("plano aquario 40 litros betta") ==
+          @["betta"]
+    check termosObrigatorios("alongamento 10 min").len == 0
+    # Parcial da Wikipedia nao descarta o betta; tirar o
+    # generico "plano" continua permitido.
+    let subs = subconsultasWiki(
+      @["plano", "aquario", "40", "litros", "betta"])
+    check @["plano", "aquario", "40", "litros"] notin subs
+    check @["aquario", "40", "litros", "betta"] in subs
+    check escolherTituloWiki("plano aquario 40 litros betta", @[
+      ("AquaRio", "aquario publico com 40 tanques e litros de agua"),
+      ("Betta", "peixe betta de aquario, 40 litros por exemplar")]) ==
+          "Betta"
+    # Artigo do termo raro com snippet curto tambem entra.
+    check escolherTituloWiki("plano aquario 40 litros betta", @[
+      ("AquaRio", "aquario publico com 40 tanques e litros de agua"),
+      ("Betta", "peixe ornamental de agua doce")]) == "Betta"
+    check filtrarFontesCobertura(@[
+      Fonte(titulo: "Betta (Wikipedia pt)",
+            url: "https://pt.wikipedia.org/wiki/Betta",
+            trecho: "peixe ornamental de agua doce")],
+      "plano aquario 40 litros betta").len == 1
+    let molde = "ESCOPO / CENA\n- <itens concretos>\n\n" &
+                "INTERFACES / CONTROLES\n"
+    let fontes = @[
+      Fonte(titulo: "Plano, Texas",
+            url: "https://exemplo.invalid/plano-texas",
+            trecho: "Plano is a city 40 km from Dallas, Texas."),
+      Fonte(titulo: "AquaRio (Wikipedia pt)",
+            url: "https://pt.wikipedia.org/wiki/AquaRio",
+            trecho: "aquario publico com area de 26 mil metros " &
+                    "quadrados e 40 tanques"),
+      Fonte(titulo: "Aquario de 40 litros generico",
+            url: "https://exemplo.invalid/aquario-40",
+            trecho: "aquario de 40 litros para peixes ornamentais"),
+      Fonte(titulo: "Betta em aquario de 40 litros",
+            url: "https://exemplo.com/betta-40",
+            trecho: "Um betta em aquario de 40 litros precisa de " &
+                    "filtro suave e tampa.")]
+    let refs = filtrarFontesCobertura(fontes,
+                                      "plano aquario 40 litros betta")
+    check refs.len == 1
+    check refs[0].titulo == "Betta em aquario de 40 litros"
+    check filtrarFontesIrrelevantes(fontes,
+          "plano aquario 40 litros betta").len == 1
+    let doc = prePreencherEscopo(molde, fontes,
+                                 "plano aquario 40 litros betta")
+    check "Plano, Texas" notin doc
+    check "AquaRio" notin doc
+    check "generico" notin doc
+    check "Um betta em aquario de 40 litros" in doc
+    # Sem fonte do assunto, ESCOPO fica como estava.
+    check prePreencherEscopo(molde, fontes[0 .. 2],
+          "plano aquario 40 litros betta") == molde
+
+  test "ciclo54: casos existentes nao quebram com a cobertura nova":
+    let molde = "ESCOPO / CENA\n- <itens concretos>\n\n" &
+                "INTERFACES / CONTROLES\n"
+    # Uno 94, Dom Casmurro, lista de compras, marketing,
+    # xadrez nim, cobrinha e pomodoro seguem entrando.
+    check "Fiat Uno" in prePreencherEscopo(molde, @[
+      Fonte(titulo: "Fiat Uno (Wikipedia pt)",
+            url: "https://pt.wikipedia.org/wiki/Fiat_Uno",
+            trecho: "automovel compacto produzido pela Fiat")],
+      "Uno 94")
+    check "Dom Casmurro" in prePreencherEscopo(molde, @[
+      Fonte(titulo: "Dom Casmurro (Wikipedia pt)",
+            url: "https://pt.wikipedia.org/wiki/Dom_Casmurro",
+            trecho: "livro de Machado de Assis, Dom Casmurro")],
+      "resumo detalhado livro dom casmurro")
+    check filtrarFontesCobertura(@[
+      Fonte(titulo: "Aplicativo de lista de compras",
+            url: "https://exemplo.invalid/app",
+            trecho: "montar lista de compras do mercado")],
+      "aplicativo lista compras").len == 1
+    # Marketing: plano+loja (generico+1 termo do assunto) fora,
+    # marketing+loja dentro.
+    check filtrarFontesCobertura(@[
+      Fonte(titulo: "Plano para loja",
+            url: "https://exemplo.invalid/plano-loja",
+            trecho: "plano de abertura de loja")],
+      "plano marketing loja roupas").len == 0
+    check filtrarFontesCobertura(@[
+      Fonte(titulo: "Marketing para loja",
+            url: "https://exemplo.invalid/mkt-loja",
+            trecho: "marketing digital para loja de roupas")],
+      "plano marketing loja roupas").len == 1
+    check filtrarFontesCobertura(@[
+      Fonte(titulo: "Xadrez em Nim",
+            url: "https://exemplo.invalid/xadrez-nim",
+            trecho: "jogo de xadrez escrito em nim")],
+      "jogo xadrez nim").len == 1
+    check escolherTituloWiki("jogo cobrinha", @[
+      ("Serpente (jogo eletrônico)",
+       "tambem conhecido como jogo da cobrinha")]) ==
+          "Serpente (jogo eletrônico)"
+    check "pomodoro" in prePreencherEscopo(molde, @[
+      Fonte(titulo: "Tecnica pomodoro (Wikipedia pt)",
+            url: "https://pt.wikipedia.org/wiki/Tecnica_pomodoro",
+            trecho: "metodo de gerenciamento de tempo")],
+      "relogio pomodoro nim")
+
+  test "ciclo54: mesmo dominio nao repete no ESCOPO nem nas referencias":
+    check dominioFonte("https://www.exemplo.com/a?x=1") ==
+          "exemplo.com"
+    check dominioFonte("http://exemplo.com:8080/b") == "exemplo.com"
+    check dominioFonte("https://pt.wikipedia.org/wiki/Betta") !=
+          dominioFonte("https://en.wikipedia.org/wiki/Betta")
+    let fontes = @[
+      Fonte(titulo: "Betta aquario guia",
+            url: "https://exemplo.com/betta-guia",
+            trecho: "betta em aquario de 40 litros, guia curto"),
+      Fonte(titulo: "Betta aquario completo",
+            url: "https://www.exemplo.com/betta-completo",
+            trecho: "betta em aquario de 40 litros precisa de " &
+                    "filtro, aquecedor e tampa bem fechada"),
+      Fonte(titulo: "Betta outra fonte",
+            url: "https://outro.invalid/betta",
+            trecho: "betta em aquario de 40 litros com plantas")]
+    let refs = filtrarFontesCobertura(fontes,
+                                      "plano aquario 40 litros betta")
+    check refs.len == 2
+    check refs[0].url == "https://www.exemplo.com/betta-completo"
+    let molde = "ESCOPO / CENA\n- <itens concretos>\n\n" &
+                "INTERFACES / CONTROLES\n"
+    let doc = comFontesReferencia(molde,
+                                  "plano aquario 40 litros betta",
+                                  fontes)
+    check doc.count("exemplo.com") == 2  # 1 fato + 1 referencia
+    check doc.count("betta-guia") == 0
+    check doc.count("outro.invalid") == 2
+
+  test "ciclo54: rigor leve curto, 1 fato, nota sem inflar":
+    let moldeLeve = templateRefinado(
+      "monte um alongamento de 10 min", "leve")
+    var fontes: seq[Fonte] = @[]
+    for i in 1 .. 5:
+      fontes.add(Fonte(
+        titulo: "Alongamento fonte " & $i,
+        url: "https://fonte" & $i & ".invalid/alongamento",
+        trecho: "Alongamento de 10 min com " &
+          repeat("respiracao calma e postura correta ", 12) &
+          "fonte " & $i))
+    let comFato = comFontesReferencia(moldeLeve,
+                                      "alongamento 10 min", fontes,
+                                      leve = true)
+    check comFato.splitLines().len <= 20
+    check "ESCOPO" notin comFato
+    check "REFERENCIAS PESQUISADAS" notin comFato
+    check comFato.count("# Referencia a confirmar") == 1
+    check escolherFonteLeve(fontes, "alongamento 10 min").len == 1
+    # Fato citado nao infla nota nem placeholder do molde leve.
+    check evaluateText(comFato).nota == evaluateText(moldeLeve).nota
+    check evaluateText(comFato).placeholdersNaoPreenchidos ==
+          evaluateText(moldeLeve).placeholdersNaoPreenchidos
+    # Leve preenchido com o fato citado continua aprovado >= 80.
+    let preenchido = """RIGOR: leve
+
+[VISAO] Alongamento guiado de 10 min para comecar o dia
+
+ALVO (P1)
+- Sessao completa em <= 10 min e 6 exercicios executados
+
+VERIFICACAO
+- Caixa-preta: cronometro marca <= 10 min e checklist com 6 de 6 exercicios, exit code 0
+
+PRONTO QUANDO
+- A verificacao passar, com 0 defeitos graves e nada acima de menor
+
+CORTE / NAO-OBJETIVOS
+- Sem treino de forca nem equipamento neste pedido
+"""
+    let preenchidoComFato = comFontesReferencia(
+      preenchido, "alongamento 10 min", fontes, leve = true)
+    check preenchidoComFato.splitLines().len <= 20
+    check evaluateText(preenchidoComFato).nota >= 80
+    check evaluateText(preenchidoComFato).graves.len == 0
+    check evaluateText(preenchidoComFato).nota ==
+          evaluateText(preenchido).nota
+
+  test "ciclo57: unidade/possessivo nao provam assunto (pet)":
+    # Uso real: "dieta meu cachorro 5 anos 12 kg" trouxe dieta
+    # humana (dieta + kg) como fato do leve. Sem cachorro na
+    # fonte, ela fica fora do leve e das referencias; fonte de
+    # dieta de cachorro continua entrando.
+    let humana = Fonte(
+      titulo: "Dieta para perder ate 5 kg em 2 semanas",
+      url: "https://exemplo.invalid/dieta-humana",
+      trecho: "perder entre 1 kg e 2 kg de forma saudavel, " &
+              "metabolismo da pessoa e tipo de dieta")
+    let canina = Fonte(
+      titulo: "Dieta para cachorro adulto",
+      url: "https://exemplo.invalid/dieta-cachorro",
+      trecho: "dieta de cachorro de 12 kg ajusta a racao " &
+              "pela idade e pelo peso")
+    let consulta = "dieta meu cachorro 5 anos 12 kg"
+    check escolherFonteLeve(@[humana], consulta).len == 0
+    check filtrarFontesCobertura(@[humana], consulta).len == 0
+    check escolherFonteLeve(@[humana, canina], consulta)[0].url ==
+          canina.url
+    # Violao com orcamento (uso real ok) nao quebra: reais ja era
+    # generico e violao+iniciante cobrem o assunto.
+    check filtrarFontesCobertura(@[Fonte(
+      titulo: "Melhor violao ate 800 reais para iniciante",
+      url: "https://exemplo.invalid/violao",
+      trecho: "violao para iniciante ate 800 reais")],
+      "violao iniciante 800 reais").len == 1
+
+  test "ciclo59: comodo/imovel nao prova assunto (mudanca)":
+    # Uso real: "mudanca apartamento 3 quartos sala cozinha
+    # banheiro 2 dias" trouxe planta de apartamento e anuncio
+    # de aluguel nas referencias, provados so por apartamento+
+    # quartos. Comodo e tipo de imovel sao contexto/tamanho,
+    # nao o servico: sem "mudanca" na fonte, ela fica fora;
+    # fonte de mudanca continua entrando.
+    let consulta = "mudanca apartamento 3 quartos sala cozinha " &
+                   "banheiro 2 dias"
+    let planta = Fonte(
+      titulo: "16 plantas de apartamentos de 3 quartos",
+      url: "https://planta.exemplo.invalid/x",
+      trecho: "projetos de plantas de apartamentos de 3 " &
+              "quartos com sala e cozinha")
+    let aluguel = Fonte(
+      titulo: "Apartamentos com 3 quartos para alugar",
+      url: "https://aluguel.exemplo.invalid/x",
+      trecho: "anuncios de apartamentos com 3 quartos, sala, " &
+              "cozinha e banheiro para alugar")
+    let servico = Fonte(
+      titulo: "Mudanca de apartamento 3 quartos em Sao Paulo",
+      url: "https://mudanca.exemplo.invalid/x",
+      trecho: "mudanca de apartamento 3 quartos com " &
+              "ajudantes, embalagem e seguro")
+    let planejador = Fonte(
+      titulo: "Planejador de Mudanca Gratis: Caixas e Checklist",
+      url: "https://planejador.exemplo.invalid/x",
+      trecho: "apartamento de 2 quartos: sala, cozinha, dois " &
+              "dormitorios e area de servico")
+    let refs = filtrarFontesCobertura(
+      @[servico, planta, planejador, aluguel], consulta)
+    check refs.len == 2
+    check refs[0].url == servico.url
+    check refs[1].url == planejador.url
+    # Sem termo de servico no pedido, o imovel volta a ser o
+    # assunto (fallback por letras): aluguel continua achavel.
+    check filtrarFontesCobertura(@[aluguel],
+      "apartamento 3 quartos").len == 1
+    # Corrida/pesca do uso real nao quebram: treino+corrida e
+    # vara+isca+tucunare cobrem o assunto sem comodo nenhum.
+    check filtrarFontesCobertura(@[Fonte(
+      titulo: "Treino 10km em 50 minutos - 8 Semanas",
+      url: "https://exemplo.invalid/corrida",
+      trecho: "plano de treinamento de 8 semanas para " &
+              "corrida de 10km em menos de 50 minutos")],
+      "treino corrida 10 km 50 minutos 8 semanas").len == 1
+    check escolherFonteLeve(@[Fonte(
+      titulo: "Kit vara e isca artificial para tucunare",
+      url: "https://exemplo.invalid/pesca",
+      trecho: "vara de pesca com isca artificial para " &
+              "pescar tucunare")],
+      "vara pesca isca artificial pescar tucunare 500 reais"
+      ).len == 1
+
+  test "ciclo60: contexto depois da quantidade nao e obrigatorio":
+    # Uso real: "aquecimento solar 200 litros casa 4 pessoas
+    # 8000 reais" (leve) voltou sem fonte em 3 de 4 rodadas,
+    # embora a pesquisa da mesma consulta traga o kit certo:
+    # casa/pessoas/reais depois de "200 litros" viravam termo
+    # obrigatorio (igual o betta do ciclo 54) e a fonte do
+    # assunto, sem essas palavras, caia fora. Casa e contexto
+    # de imovel (ciclo 59), pessoa e quantidade e reais e
+    # dinheiro: nenhum prova assunto nem pode ser obrigatorio
+    # ("reais" ainda virava token "reai", que nunca casava com
+    # o generico "reais" da lista).
+    let consulta = "aquecimento solar 200 litros casa 4 " &
+                   "pessoas 8000 reais"
+    check termosObrigatorios(consulta).len == 0
+    let kit = Fonte(
+      titulo: "Kit Aquecedor Solar Com Boiler 200 Litros Com " &
+              "2 Placas 1x1m Em Cobre",
+      url: "https://exemplo.invalid/kit-solar",
+      trecho: "Kit aquecedor solar com boiler 200 litros " &
+              "baixa pressao: o aquecimento solar baseia-se " &
+              "no uso da energia solar para o aquecimento " &
+              "da agua para o banho")
+    check escolherFonteLeve(@[kit], consulta).len == 1
+    check filtrarFontesCobertura(@[kit], consulta).len == 1
+    # Anuncio so com o contexto (casa/pessoas/reais), sem
+    # aquecimento solar, continua fora do leve.
+    check escolherFonteLeve(@[Fonte(
+      titulo: "Casa para 4 pessoas por 8000 reais",
+      url: "https://exemplo.invalid/casa",
+      trecho: "casa ampla para 4 pessoas, 8000 reais de " &
+              "entrada")], consulta).len == 0
+    # O betta continua obrigatorio: termo raro depois da
+    # quantidade segue sendo o assunto especifico (ciclo 54).
+    check termosObrigatorios("plano aquario 40 litros betta") ==
+          @["betta"]
+    # Fotografia/curso do uso real nao quebram: cobertura de
+    # casamento e curso p/ iniciantes continuam entrando.
+    check filtrarFontesCobertura(@[Fonte(
+      titulo: "Quantas horas de cobertura fotografica " &
+              "contratar para o casamento?",
+      url: "https://exemplo.invalid/foto",
+      trecho: "8 ou 10 horas de cobertura fotografica: " &
+              "quantas horas de fotografia contratar para " &
+              "casamento com 2 fotografos")],
+      "casamento 8 horas cobertura 2 fotografos").len == 1
+    check filtrarFontesCobertura(@[Fonte(
+      titulo: "Curso de Programacao Gratuito para Iniciantes",
+      url: "https://exemplo.invalid/curso",
+      trecho: "curso de programacao para iniciantes com " &
+              "carga horaria de 120 horas em 12 semanas")],
+      "curso programacao carga horaria 120 horas 12 " &
+      "semanas iniciantes").len == 1
+
+  test "ciclo61: caloria/produto e quantidade, pagamento generico":
+    # Uso real: marmita "1800 calorias" e loja "50 produtos"
+    # ganharam aviso de limite falso ("nenhuma fonte traz
+    # frase com o termo especifico '1800'/'50'") e busca
+    # complementar, embora caloria/produto sejam quantidade
+    # (quanto), igual pessoa/reais/litro do ciclo 55 -- nao
+    # modelo/ano/medida. E a definicao generica "Pagamento
+    # (Wikipedia pt)" entrou nas referencias da loja provada
+    # so por "pagamento", palavra de dinheiro igual
+    # orcamento/investimento (ciclos 55/56).
+    let marmita = "marmitas semanais 1800 calorias dia 5 " &
+                  "dias frango arroz"
+    let loja = "loja virtual 50 produtos pagamento pix roupas"
+    check termosEspecificos(marmita).len == 0
+    check termosEspecificos(loja).len == 0
+    check consultaComplementar(marmita) == ""
+    check consultaComplementar(loja) == ""
+    check not precisaBuscaComplementar(@[], marmita)
+    check not precisaBuscaComplementar(@[], loja)
+    # Modelo/capacidade continuam especificos: ar do uso real
+    # (12000 BTU), Uno 94 e bicicleta aro 29 nao mudam.
+    check termosEspecificos(
+      "ar-condicionado 12000 BTU quarto 15 metros " &
+      "quadrados 3500 reais") == @["12000"]
+    check termosEspecificos("Uno 94") == @["1994", "94"]
+    check termosEspecificos("bicicleta aro 29").len == 5
+    # Fato bom entra sem aviso de limite falso nas duas.
+    let molde = "ESCOPO / CENA\n- <itens concretos>\n\n" &
+                "INTERFACES / CONTROLES\n"
+    let fonteMarmita = Fonte(
+      titulo: "Marmita fitness de frango para 5 dias",
+      url: "https://exemplo.invalid/marmita",
+      trecho: "marmita de frango com arroz para 5 dias, " &
+              "porcoes e congelamento da semana")
+    let docMarmita = prePreencherEscopo(molde, @[fonteMarmita],
+                                        marmita)
+    check "marmita de frango com arroz" in docMarmita
+    check "Limite da pesquisa" notin docMarmita
+    let fonteLoja = Fonte(
+      titulo: "Loja virtual de roupas com Pix",
+      url: "https://exemplo.invalid/loja",
+      trecho: "loja virtual de roupas com pagamento por " &
+              "pix, grade de tamanhos e entrega")
+    let docLoja = prePreencherEscopo(molde, @[fonteLoja], loja)
+    check "loja virtual de roupas" in docLoja
+    check "Limite da pesquisa" notin docLoja
+    # Definicao generica de pagamento fica fora das
+    # referencias; a fonte da loja com pix continua dentro.
+    let wikiPagamento = Fonte(
+      titulo: "Pagamento (Wikipedia pt)",
+      url: "https://pt.wikipedia.org/wiki/Pagamento",
+      trecho: "Um pagamento e a oferta de algo de valor, " &
+              "como dinheiro ou seu equivalente, por uma " &
+              "parte a outra em troca de bens ou servicos")
+    check filtrarFontesCobertura(@[wikiPagamento], loja).len == 0
+    check filtrarFontesCobertura(@[fonteLoja], loja).len == 1
+    check filtrarFontesCobertura(@[fonteMarmita],
+                                 marmita).len == 1
+
+  test "ciclo62: brasileiro e adjetivo generico, nao assunto":
+    # Uso real: podcast "12 episodios sobre futebol
+    # brasileiro" (autonomo) trouxe como fato do ESCOPO a
+    # definicao "Brasileiros (Wikipedia pt)" (Constituicao,
+    # direitos de portugueses no Brasil), provada so por
+    # "brasileiro" -- a palavra mais longa virava o termo
+    # principal e o titulo da Wikipedia casava. Adjetivo de
+    # nacionalidade e contexto, igual casa/pagamento
+    # (ciclos 60/61); quem prova o podcast e
+    # podcast/episodio/futebol.
+    let podcast = "podcast semanal 12 episodios futebol " &
+                  "brasileiro comecar 2 meses"
+    check termoPrincipal(@["podcast", "episodio", "futebol",
+                           "brasileiro"]) != "brasileiro"
+    # Com brasileiro fora, "episodio" (formato/contagem,
+    # igual serie) virava o principal e o fato do ESCOPO
+    # virou "Lista de filmes e episodios da Turma da
+    # Monica (Wikipedia pt)" no uso real repetido.
+    check termoPrincipal(@["podcast", "episodio", "futebol",
+                           "brasileiro"]) != "episodio"
+    let wikiMonica = Fonte(
+      titulo: "Lista de filmes e episodios da Turma da " &
+              "Monica (Wikipedia pt)",
+      url: "https://pt.wikipedia.org/wiki/Lista_de_" &
+           "filmes_e_episodios_da_Turma_da_Monica",
+      trecho: "12 dos 13 episodios restantes da temporada " &
+              "foram lancados com exibicao semanal na " &
+              "televisao")
+    check filtrarFontesCobertura(@[wikiMonica],
+                                 podcast).len == 0
+    let wikiBrasileiros = Fonte(
+      titulo: "Brasileiros (Wikipedia pt)",
+      url: "https://pt.wikipedia.org/wiki/Brasileiros",
+      trecho: "O artigo 12 da Constituicao concede aos " &
+              "cidadaos de Portugal com residencia no " &
+              "Brasil os direitos inerentes aos brasileiros")
+    check filtrarFontesCobertura(@[wikiBrasileiros],
+                                 podcast).len == 0
+    let molde = "ESCOPO / CENA\n- <itens concretos>\n\n" &
+                "INTERFACES / CONTROLES\n"
+    let fontePodcast = Fonte(
+      titulo: "Podcast semanal de futebol brasileiro",
+      url: "https://exemplo.invalid/podcast",
+      trecho: "podcast semanal sobre futebol brasileiro " &
+              "com episodios de debate dos jogos")
+    let doc = prePreencherEscopo(
+      molde, @[wikiBrasileiros, wikiMonica, fontePodcast],
+      podcast)
+    check "Constituicao" notin doc
+    check "Turma da Monica" notin doc
+    check "podcast semanal sobre futebol" in doc
+    check filtrarFontesCobertura(@[fontePodcast],
+                                 podcast).len == 1
+    # Festa (leve) e bicicleta do mesmo uso real nao mudam:
+    # fonte do assunto continua dentro.
+    let festa = "festa infantil 30 convidados bolo " &
+                "chocolate salgadinhos"
+    let fonteFesta = Fonte(
+      titulo: "Calculadora de festa infantil por pessoa",
+      url: "https://exemplo.invalid/festa",
+      trecho: "para 30 convidados calcule salgadinhos, " &
+              "docinhos e bolo de chocolate da festa")
+    check filtrarFontesCobertura(@[fonteFesta],
+                                 festa).len == 1
+    let bicicleta = "bicicleta eletrica autonomia 60 km " &
+                    "trabalho gastando 6000 reais"
+    let fonteBici = Fonte(
+      titulo: "E-bike para trabalho: autonomia e custo",
+      url: "https://exemplo.invalid/ebike",
+      trecho: "bicicleta eletrica para ir ao trabalho: " &
+              "autonomia, peso, conforto e custo por km")
+    check filtrarFontesCobertura(@[fonteBici],
+                                 bicicleta).len == 1
+
+  test "ciclo63: energia e aula genericos, nao assunto":
+    # Uso real: "energia solar em casa para 4 pessoas,
+    # conta de luz de 600 reais por mes" (leve) trouxe
+    # como fato a definicao de fisica "Energia
+    # (Wikipedia es)" -- "energia" e a palavra mais
+    # longa, virava o termo principal e o titulo casava.
+    # Quem prova o assunto e solar/conta/luz.
+    let solar = "energia solar casa 4 pessoas conta " &
+                "luz 600 reais mes"
+    check termoPrincipal(@["energia", "solar", "conta",
+                           "luz"]) != "energia"
+    let wikiEnergia = Fonte(
+      titulo: "Energia - Wikipedia, la enciclopedia libre",
+      url: "https://es.wikipedia.org/wiki/Energia",
+      trecho: "La energia es una propiedad o atributo " &
+              "de los cuerpos o sistemas materiales")
+    check filtrarFontesCobertura(@[wikiEnergia],
+                                 solar).len == 0
+    let fonteSolar = Fonte(
+      titulo: "Energia solar residencial: como funciona",
+      url: "https://exemplo.invalid/solar",
+      trecho: "painel de energia solar para casa reduz " &
+              "a conta de luz conforme o consumo")
+    check filtrarFontesCobertura(@[fonteSolar],
+                                 solar).len == 1
+    let molde = "ESCOPO / CENA\n- <itens concretos>\n\n" &
+                "INTERFACES / CONTROLES\n"
+    let docSolar = prePreencherEscopo(
+      molde, @[wikiEnergia, fonteSolar], solar)
+    check "propiedad" notin docSolar
+    check "painel de energia solar" in docSolar
+    # Uso real: "aula piano online" trouxe teclado da
+    # marca AULA provado so por "aula" -- formato, igual
+    # episodio (ciclo 62); quem prova e piano/online.
+    let piano = "aula piano online meu filho 8 anos 2 " &
+                "vezes semana"
+    check termoPrincipal(@["aula", "piano", "online",
+                           "filho"]) != "aula"
+    let teclado = Fonte(
+      titulo: "AULA Gaming Keyboard & Mouse",
+      url: "https://exemplo.invalid/teclado",
+      trecho: "gaming keyboard and mouse designed for " &
+              "precision, comfort and performance")
+    check filtrarFontesCobertura(@[teclado],
+                                 piano).len == 0
+    let fontePiano = Fonte(
+      titulo: "Aulas de piano online para criancas",
+      url: "https://exemplo.invalid/piano",
+      trecho: "aulas de piano online ao vivo para " &
+              "criancas, com professor e material")
+    check filtrarFontesCobertura(@[fontePiano],
+                                 piano).len == 1
+    # Barbearia (autonomo) do mesmo uso real nao muda:
+    # fonte do assunto continua dentro.
+    let barbearia = "barbearia bairro 3 cadeiras " &
+                    "atender 30 clientes dia"
+    let fonteBarb = Fonte(
+      titulo: "Quantas cadeiras ter na barbearia",
+      url: "https://exemplo.invalid/barbearia",
+      trecho: "quantas cadeiras a barbearia precisa " &
+              "pela demanda de clientes por dia")
+    check filtrarFontesCobertura(@[fonteBarb],
+                                 barbearia).len == 1
+
+  test "ciclo64: food generico, nao prova food truck":
+    # Uso real: "food truck de hamburguer com cardapio de
+    # 8 itens para vender 100 lanches por dia" (autonomo)
+    # voltou sem fonte -- no en-US o Bing devolveu so a
+    # definicao "Food (Wikipedia en)" e restaurante de
+    # Phoenix, provados so por "food", e fonte fraca na
+    # lista bloqueia a retentativa no mercado pt-BR
+    # (buscarFontesBase so retenta se o filtro esvaziar).
+    let foodTruck = "food truck hamburguer cardapio 8 " &
+                    "itens 100 lanches dia"
+    let wikiFood = Fonte(
+      titulo: "Food - Wikipedia",
+      url: "https://en.wikipedia.org/wiki/Food",
+      trecho: "Food is any substance that is consumed " &
+              "by an organism for nutritional support")
+    let restaurante = Fonte(
+      titulo: "THE BEST 10 RESTAURANTS IN PHOENIX, AZ",
+      url: "https://exemplo.invalid/phoenix",
+      trecho: "presentation of the food, sauce on the " &
+              "side, great restaurants in Phoenix")
+    # Sem prova de assunto, o filtro esvazia e a busca
+    # retenta no outro mercado, onde o cardapio aparece.
+    check filtrarFontesIrrelevantes(
+      @[wikiFood, restaurante], foodTruck).len == 0
+    check filtrarFontesCobertura(@[wikiFood],
+                                 foodTruck).len == 0
+    let cardapio = Fonte(
+      titulo: "Cardapio de hamburguer artesanal - " &
+              "food truck",
+      url: "https://exemplo.invalid/cardapio",
+      trecho: "cardapio de hamburguer para food truck " &
+              "com lanches e precos dos itens")
+    check filtrarFontesCobertura(@[cardapio],
+                                 foodTruck).len == 1
+    # Piscina (leve) e ingles (padrao) do mesmo uso real
+    # nao mudam: fonte do assunto continua dentro.
+    let piscina = "piscina 6 3 metros 1,4 metro " &
+                  "profundidade quantos litros agua"
+    let fontePiscina = Fonte(
+      titulo: "Calculadora de piscina - quantos " &
+              "litros tem a minha piscina?",
+      url: "https://exemplo.invalid/piscina",
+      trecho: "quantos litros sua piscina tem conforme " &
+              "a profundidade e o volume de agua")
+    check filtrarFontesCobertura(@[fontePiscina],
+                                 piscina).len == 1
+    let ingles = "aprender ingles entrevista emprego " &
+                 "60 dias 1 hora dia"
+    let fonteIngles = Fonte(
+      titulo: "Entrevista de emprego em ingles: " &
+              "preparo em 7 dias",
+      url: "https://exemplo.invalid/ingles",
+      trecho: "entrevista de emprego em ingles com " &
+              "perguntas comuns e treino diario")
+    check filtrarFontesCobertura(@[fonteIngles],
+                                 ingles).len == 1
 
 suite "ambiente Windows (cache, UTF-16, rename)":
   test "base do cache por sistema, com separador do sistema":

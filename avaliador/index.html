@@ -72,7 +72,7 @@ async function processPrompt(route){
    if(d.fontes.length)lines.push('Fato citado no ESCOPO é referência a confirmar, não requisito.')
    d.dicas.forEach(x=>lines.push("Dica: '"+x.termo+"' -> "+x.metrica_sugerida))
    lines.push('Nota do molde ainda sem preencher: '+d.resumo_nota)
-   lines.push('Falta preencher: '+d.placeholders_nao_preenchidos+' placeholder(s) <...> nas seções: '+d.secoes_sem_conteudo.join(', '))
+   lines.push('Falta preencher: '+d.placeholders_nao_preenchidos+' placeholder(s) <...> nas seções: '+(d.secoes_com_placeholder||[]).join(', '))
    d.placeholders_lista.forEach(x=>lines.push('  - '+x))
    info.textContent=lines.join('\n')
    copy.disabled=false

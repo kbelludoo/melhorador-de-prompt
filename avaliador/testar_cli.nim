@@ -188,6 +188,195 @@ ORCAMENTO (rigor autonomo - teto e parada)
     # Ajuda documenta o --rigor.
     check "--rigor leve|padrao|autonomo" in run(["--help"]).outp
 
+  test "ciclo58: Falta preencher lista secao do placeholder, nao sem conteudo":
+    # Uso real (horta padrao, idioma autonomo): o resumo dizia
+    # "15 placeholders nas secoes: VISAO, ..." -- VISAO estava
+    # preenchida (so curta) e ENTREGAS/AMBIENTE/ORCAMENTO, com
+    # placeholder de verdade, ficavam fora. A lista era a de
+    # secoes sem conteudo minimo, outra coisa. Sem rede: pedido
+    # so-stopwords nao busca e o molde sai igual.
+    let padrao = run(["melhorar", "faca um"])
+    check padrao.code == 0
+    check ("Falta preencher: 13 placeholder(s) <...> nas secoes: " &
+      "PRIORIDADES, RESTRICOES (P0), ALVO (P1), ESCOPO/CENA, " &
+      "INTERFACES/CONTROLES, VERIFICACAO, PRONTO QUANDO, " &
+      "ENTREGAS, AMBIENTE") in padrao.outp
+    check "nas secoes: VISAO" notin padrao.outp
+    let auto = run(["melhorar", "faca um", "--rigor", "autonomo"])
+    check auto.code == 0
+    check ("Falta preencher: 15 placeholder(s) <...> nas secoes: " &
+      "PRIORIDADES, RESTRICOES (P0), ALVO (P1), ESCOPO/CENA, " &
+      "INTERFACES/CONTROLES, VERIFICACAO, PRONTO QUANDO, " &
+      "ENTREGAS, AMBIENTE, ORCAMENTO") in auto.outp
+    # Leve nao muda: as 3 secoes do placeholder sao as de sempre.
+    let leve = run(["melhorar", "faca um", "--rigor", "leve"])
+    check leve.code == 0
+    check ("Falta preencher: 3 placeholder(s) <...> nas secoes: " &
+      "ALVO (P1), VERIFICACAO, CORTE/NAO-OBJETIVOS") in leve.outp
+    # JSON: lista nova ao lado da antiga, nota de sempre (19).
+    let moldePath = tmpDir / "ciclo58-molde.md"
+    check run(["prompt", "planeje uma horta de 20 metros " &
+               "quadrados com tomate e alface",
+               "--out", moldePath]).code == 0
+    let j = parseJson(run(["check", "--json", moldePath]).outp)
+    check j["nota"].getInt() == 19
+    check j["secoes_com_placeholder"] == %*["PRIORIDADES",
+      "RESTRICOES (P0)", "ALVO (P1)", "ESCOPO/CENA",
+      "INTERFACES/CONTROLES", "VERIFICACAO", "PRONTO QUANDO",
+      "ENTREGAS", "AMBIENTE"]
+    check "VISAO" in $j["secoes_sem_conteudo"]
+
+  test "ciclo54: aquario betta sem Plano Texas e leve curto (cache)":
+    # Cache semeado, sem rede: fonte so-numero/generico e
+    # aquario sem betta nao entram; mesmo dominio nao repete;
+    # rigor leve sai curto com 1 fato, sem ESCOPO/referencias.
+    let cacheDir = tmpDir / "cache-fontes-ciclo54"
+    createDir(cacheDir / "fontes")
+    proc semear(consulta: string, fontes: JsonNode) =
+      let chave = $secureHash(consulta & "|rapida|en-US|5")
+      writeFile(cacheDir / "fontes" / (chave & ".json"),
+        $(%*{"gravado_em": epochTime(), "fontes": fontes}))
+    semear("plano aquario 40 litros betta", %*[
+      {"titulo": "Plano, Texas",
+       "url": "https://exemplo.invalid/plano-texas",
+       "trecho": "Plano is a city 40 km from Dallas, Texas."},
+      {"titulo": "AquaRio (Wikipedia pt)",
+       "url": "https://pt.wikipedia.org/wiki/AquaRio",
+       "trecho": "aquario publico com 40 tanques"},
+      {"titulo": "Betta em aquario de 40 litros",
+       "url": "https://exemplo.com/betta-40",
+       "trecho": "Um betta em aquario de 40 litros precisa de filtro suave."},
+      {"titulo": "Betta repetido mesmo dominio",
+       "url": "https://www.exemplo.com/betta-repetido",
+       "trecho": "betta em aquario de 40 litros, outra pagina"}])
+    var alongFontes = newJArray()
+    for i in 1 .. 5:
+      alongFontes.add(%*{
+        "titulo": "Alongamento fonte " & $i,
+        "url": "https://fonte" & $i & ".invalid/alongamento",
+        "trecho": "Alongamento de 10 min com respiracao calma, fonte " & $i})
+    semear("alongamento 10 min", alongFontes)
+    putEnv("CORRETOR_CEGO_CACHE_DIR", cacheDir)
+    defer: delEnv("CORRETOR_CEGO_CACHE_DIR")
+
+    let aquario = run(["melhorar",
+      "monte um plano de aquario 40 litros pra betta"])
+    check aquario.code == 0
+    check "Consulta de pesquisa: plano aquario 40 litros betta" in
+          aquario.outp
+    check "Plano, Texas" notin aquario.outp
+    check "AquaRio" notin aquario.outp
+    check "betta-repetido" notin aquario.outp
+    check "Um betta em aquario de 40 litros" in aquario.outp
+    check aquario.outp.count("exemplo.com/betta-40") == 2
+
+    # Leve: molde gravado <= 20 linhas, 1 fato, sem ESCOPO nem
+    # lista de referencias; saida total tambem curta.
+    let levePath = tmpDir / "ciclo54-leve.md"
+    let leve = run(["melhorar", "monte um alongamento de 10 min",
+                    "--rigor", "leve", "--out", levePath])
+    check leve.code == 0
+    let moldeLeve = readFile(levePath)
+    check moldeLeve.splitLines().len <= 20
+    check "ESCOPO" notin moldeLeve
+    check "REFERENCIAS PESQUISADAS" notin moldeLeve
+    check moldeLeve.count("# Referencia a confirmar") == 1
+    check "1 fato citado curto" in leve.outp
+    check leve.outp.strip().splitLines().len <= 20
+    # Prompt leve com pesquisa segue o mesmo teto.
+    let promptLeve = run(["prompt",
+      "monte um alongamento de 10 min", "--rigor", "leve",
+      "--pesquisa"])
+    check promptLeve.code == 0
+    check promptLeve.outp.strip().splitLines().len <= 20
+    check "ESCOPO" notin promptLeve.outp
+    check "REFERENCIAS PESQUISADAS" notin promptLeve.outp
+
+  test "ciclo56 r2: saida total do leve <= 20 linhas (cache)":
+    # Teto P1 de verdade: melhorar/prompt --pesquisa no leve,
+    # contando consulta + molde + fato + dicas + aviso + resumo
+    # (antes: estudo 28 linhas). Cache semeado, sem rede.
+    let cacheDir = tmpDir / "cache-fontes-ciclo56r2"
+    createDir(cacheDir / "fontes")
+    proc semear(consulta: string, fontes: JsonNode) =
+      let chave = $secureHash(consulta & "|rapida|en-US|5")
+      writeFile(cacheDir / "fontes" / (chave & ".json"),
+        $(%*{"gravado_em": epochTime(), "fontes": fontes}))
+    # Cache vazio e miss por desenho; fonte fora do assunto e
+    # filtrada e o aviso honesto sai sem rede.
+    semear("plano estudo matematica ENEM 30 dias", %*[{
+      "titulo": "Receita de bolo",
+      "url": "https://exemplo.invalid/bolo",
+      "trecho": "bolo de cenoura com cobertura de chocolate"}])
+    var alongFontes = newJArray()
+    for i in 1 .. 5:
+      alongFontes.add(%*{
+        "titulo": "Alongamento fonte " & $i,
+        "url": "https://fonte" & $i & ".invalid/alongamento",
+        "trecho": "Alongamento de 10 min com respiracao calma, fonte " & $i})
+    semear("alongamento 10 min", alongFontes)
+    let unoFontes = %*[{
+      "titulo": "Uno 94 ficha",
+      "url": "https://exemplo.invalid/uno94",
+      "trecho": "O Uno 1994 tem motor 1.0, 58 cv"}]
+    semear("Uno 94", unoFontes)
+    semear("Uno 94 rapido", unoFontes)
+    putEnv("CORRETOR_CEGO_CACHE_DIR", cacheDir)
+    defer: delEnv("CORRETOR_CEGO_CACHE_DIR")
+    proc linhas(s: string): int = s.strip().splitLines().len
+    for pedido in ["monte um plano de estudo de matematica para o ENEM em 30 dias",
+                   "monte um alongamento de 10 min",
+                   "faca um Uno 94 rapido"]:
+      let mel = run(["melhorar", pedido, "--rigor", "leve"])
+      check mel.code == 0
+      check linhas(mel.outp) <= 20
+      for parte in ["RIGOR: leve", "[VISAO]", "ALVO (P1",
+                    "VERIFICACAO", "PRONTO QUANDO",
+                    "CORTE / NAO-OBJETIVOS",
+                    "Nota do molde ainda sem preencher:",
+                    "Falta preencher:", "Proximo passo:"]:
+        check parte in mel.outp
+      check mel.outp.count("# Referencia a confirmar") <= 1
+      check "ESCOPO" notin mel.outp
+      let prm = run(["prompt", pedido, "--rigor", "leve",
+                     "--pesquisa"])
+      check prm.code == 0
+      check linhas(prm.outp) <= 20
+      check prm.outp.count("# Referencia a confirmar") <= 1
+    # Estudo sem fonte: aviso honesto dentro do teto; Uno com
+    # termo vago: dica em 1 linha e 1 fato; alongamento: 1 fato.
+    let estudo = run(["melhorar",
+      "monte um plano de estudo de matematica para o ENEM em 30 dias",
+      "--rigor", "leve"])
+    check "nenhuma fonte do assunto" in estudo.outp
+    check "39/100" in estudo.outp
+    let uno = run(["melhorar", "faca um Uno 94 rapido",
+                   "--rigor", "leve"])
+    check "'rapido' ->" in uno.outp
+    check uno.outp.count("# Dicas:") == 1
+    check uno.outp.count("# Referencia a confirmar") == 1
+    let along = run(["melhorar", "monte um alongamento de 10 min",
+                     "--rigor", "leve"])
+    check along.outp.count("# Referencia a confirmar") == 1
+    check "1 fato citado curto" in along.outp
+    # Leve preenchido no formato compacto continua >= 80.
+    let preenchido = tmpDir / "ciclo56r2-leve-preenchido.md"
+    writeFile(preenchido, """RIGOR: leve
+[VISAO] Plano de estudo de matematica para o ENEM em 30 dias com revisao diaria
+ALVO (P1 - com numero)
+- 30 dias de estudo, 2 horas por dia e nota do simulado >= 700 pontos
+VERIFICACAO
+- Caixa-preta: simulado semanal com nota registrada e exit code 0 se nota >= 700 pontos
+PRONTO QUANDO
+- A verificacao passar, com 0 defeitos graves e nada acima de menor
+CORTE / NAO-OBJETIVOS
+- Sem outras materias neste pedido, so matematica
+""")
+    let chk = run(["check", preenchido])
+    check chk.code == 0
+    check parseJson(run(["check", "--json",
+      preenchido]).outp)["nota"].getInt() >= 80
+
   test "ciclo bundle -> record -> cache hit -> status -> next":
     let pedido = tmpDir / "pedido-ciclo.md"
     let evid = tmpDir / "evidencia.md"
@@ -922,7 +1111,10 @@ Fixo: protocolo, restricoes e criterios de verificacao. Variavel: dados de cada 
     check "'rapido' ->" in r.outp
     check "P99" in r.outp
     check "Resumo do melhorar" in r.outp
-    check "1 fonte(s) do assunto citadas no ESCOPO como referencia" in r.outp
+    # Ciclo 55: contagem e das referencias (ESCOPO tem teto de
+    # 3 fatos); o resumo nao diz mais que todas estao no ESCOPO.
+    check "1 fonte(s) do assunto nas referencias, com fato citado no ESCOPO" in r.outp
+    check "citadas no ESCOPO" notin r.outp
     check "Nota do molde ainda sem preencher:" in r.outp
     check "/100" in r.outp
     check "Falta preencher:" in r.outp

@@ -83,20 +83,18 @@ FIXO x VARIAVEL (para reaproveitar o pedido como molde)
 proc templateLeve(pedido: string): string =
   ## Molde curto p/ pedido simples e reversivel: so as 5 partes
   ## que decidem (visao, alvo com numero, verificacao, pronto,
-  ## corte). O marcador RIGOR na 1a linha diz ao check p/ avaliar
-  ## por estas secoes, sem punir a ausencia das do molde completo
-  ## (avaliar_prompt.nim); sem marcador, vale o padrao inteiro.
-  result = "RIGOR: leve\n\n[VISAO] " & pedido & "\n" & """
-
-ALVO (P1 - com numero)
+  ## corte), sem linha em branco entre elas (ciclo 56 rodada 2:
+  ## a saida total do leve, com consulta/dicas/aviso/resumo/fato,
+  ## cabe no teto de 20 linhas). O marcador RIGOR na 1a linha
+  ## diz ao check p/ avaliar por estas secoes, sem punir a
+  ## ausencia das do molde completo (avaliar_prompt.nim); sem
+  ## marcador, vale o padrao inteiro.
+  result = "RIGOR: leve\n[VISAO] " & pedido & "\n" & """ALVO (P1 - com numero)
 - <metrica com numero e unidade ou comparador; adjetivo nao vale como meta>
-
 VERIFICACAO
 - Caixa-preta: <comando ou teste que prova o ALVO, com codigo de saida esperado>
-
 PRONTO QUANDO
 - A verificacao passar, com 0 defeitos graves e nada acima de menor; se falhar, reportar nao-pronto em vez de repetir sem mudar nada.
-
 CORTE / NAO-OBJETIVOS
 - <o que fica fora deste pedido, em 1 linha>
 """
@@ -135,10 +133,18 @@ proc dicasTermosVagos*(pedido: string): seq[DicaMetrica] =
   for t in evaluateText(pedido).termosVagos:
     result.add((termo: t, sugestao: sugestaoMetrica(t)))
 
-proc formatarDicas*(dicas: seq[DicaMetrica]): string =
+proc formatarDicas*(dicas: seq[DicaMetrica], leve = false): string =
   ## Secao de dicas separada do molde, formato da CLI. Vazia sem
-  ## termo vago.
+  ## termo vago. No leve, todas as dicas numa linha so (sem
+  ## cabecalho repetido nem branco), p/ a saida total caber em
+  ## 20 linhas mesmo com varios termos vagos (ciclo 56 r2).
   if dicas.len == 0: return ""
+  if leve:
+    var partes: seq[string] = @[]
+    for (termo, sugestao) in dicas:
+      partes.add("'" & termo & "' -> " & sugestao)
+    return "# Dicas: termos vagos (troque por metrica no ALVO): " &
+      partes.join("; ") & "\n"
   result = "\n# Dicas: termos vagos detectados no pedido\n"
   result.add("# Troque cada termo por uma metrica no ALVO (P1):\n")
   for (termo, sugestao) in dicas:
@@ -226,9 +232,18 @@ proc melhorarPedido*(pedido: string, profundo = false,
     result.aviso = "Aviso: pesquisa desligada neste pedido; " &
       "molde gerado sem referencias"
   result.molde = templateRefinado(pedido, result.rigor)
+  if result.rigor == "leve" and result.fontes.len > 0:
+    # Leve curto de verdade (ciclo 54): no maximo 1 fonte/1 fato
+    # citado curto, sem ESCOPO novo nem lista de referencias --
+    # a lista completa tambem sai do resultado/JSON do leve.
+    result.fontes = escolherFonteLeve(result.fontes, result.consulta)
+    if result.fontes.len == 0 and result.aviso.len == 0:
+      result.aviso = "Aviso: nenhuma fonte do assunto para: " &
+        result.consulta & "; molde leve gerado sem fato citado"
   if result.fontes.len > 0:
     result.molde = comFontesReferencia(result.molde, result.consulta,
-                                       result.fontes)
+                                       result.fontes,
+                                       leve = result.rigor == "leve")
   result.dicas = dicasTermosVagos(pedido)
   result.avaliacao = evaluateText(result.molde)
 
@@ -253,6 +268,7 @@ proc melhorarJson*(r: ResultadoMelhorar): JsonNode =
       r.avaliacao.placeholdersNaoPreenchidos,
     "placeholders_lista": r.avaliacao.placeholdersLista,
     "secoes_sem_conteudo": r.avaliacao.secoesSemConteudo,
+    "secoes_com_placeholder": r.avaliacao.secoesComPlaceholder,
     "depois": report(r.avaliacao)}
   if r.aviso.len > 0:
     result["aviso_pesquisa"] = %r.aviso
