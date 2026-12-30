@@ -481,14 +481,17 @@ proc metricasAncoradas(secoes: seq[Secao]): int =
 
 proc analyze(raw: string, path = ""): AvaliacaoResult =
   let lower = minusculas(raw)
-  let lowerNoQuotes = minusculas(stripQuotedAndCode(raw))
+  # Referencias fora ANTES das aspas: aspa impar no trecho da fonte
+  # ("Segunda Guerra... sem fechar) engolia o resto do molde e a
+  # nota caia 19 -> 10 com placeholders sumindo (ciclo 45).
+  let lowerNoQuotes = minusculas(stripQuotedAndCode(relevant(raw)))
 
   let active = relevant(lowerNoQuotes)
   # Secoes e placeholders da grafia original (mesmo pre-processa-
   # mento: sem aspas/codigo e sem linhas de referencia), p/ <N>
   # contar igual na secao e no total; quem le secao baixa a caixa
   # onde precisa (restricoes/alvo/fixo/verificacao).
-  let relevanteOriginal = relevant(stripQuotedAndCode(raw))
+  let relevanteOriginal = stripQuotedAndCode(relevant(raw))
   let secoes = parseSecoes(relevanteOriginal)
   let placeholdersLista = listarPlaceholders(relevanteOriginal)
   let placeholders = placeholdersLista.len
@@ -747,11 +750,11 @@ proc refine*(raw: string): JsonNode =
   if strutils.strip(raw).len == 0 or validateUtf8(raw) != -1:
     raise newException(ValueError, "Informe um pedido em UTF-8.")
   let before = analyze(raw)
-  let issues = conflicts(relevant(minusculas(stripQuotedAndCode(raw))))
+  let issues = conflicts(minusculas(stripQuotedAndCode(relevant(raw))))
   let header = "[VISÃO] Pedido original\n"
   var draft = raw
   if not raw.startsWith(header) and issues.len == 0 and before.nota < 100:
-    let existentes = parseSecoes(relevant(minusculas(stripQuotedAndCode(raw))))
+    let existentes = parseSecoes(minusculas(stripQuotedAndCode(relevant(raw))))
     proc temSecao(nome: string): bool =
       for (n, c) in existentes:
         if n == nome and unicasSignificativas(c) >= 3: return true
