@@ -29,6 +29,21 @@ type
     ajusteLimite*: int
     sinaisQualidade*: seq[string]
     metricasReconhecidas*: seq[string]
+    # Pior item e criterio central (ciclo 52): a nota nao e so a
+    # media dos componentes -- registra o pior item (secao +
+    # detalhe) e se o criterio central esta medido: ALVO (P1) com
+    # metrica ancorada E VERIFICACAO com como medir (comando ou
+    # criterio executavel). Sem isso, o pedido nao esta pronto
+    # mesmo com nota alta e 0 graves (gate do check reprova).
+    piorItemNome*: string
+    piorItemDetalhe*: string
+    criterioCentralMedido*: bool
+    criterioCentralFalta*: seq[string]
+    # Rigor declarado (ciclo 53): "padrao" sem marcador (molde
+    # completo, como sempre), "leve" com marcador RIGOR: leve nas
+    # primeiras linhas (avaliado so pelas 5 partes do molde
+    # curto) ou "autonomo" (molde completo + ORCAMENTO cobrado).
+    rigor*: string
 
 
 # Fonte unica dos termos vagos: avaliador, dicas do prompt e check --explain
@@ -428,7 +443,31 @@ proc parseSecoes(raw: string): seq[Secao] =
       leading = true, trailing = false, chars = {'#', '[', '*', ' '}))
     var achou = ""
     var resto = ""
+    # CORTE/ORCAMENTO (ciclo 53) so sao secao como cabecalho em
+    # maiusculas no inicio da linha: o bullet "- Orcamento:
+    # media <= X ms" do ALVO (P1) continua sendo conteudo do
+    # ALVO, nao uma secao nova roubando a metrica dele.
+    let crua = linha.strip()
+    for (nome, cab) in [("orcamento", "ORCAMENTO"),
+                        ("orcamento", "ORÇAMENTO"),
+                        ("corte", "CORTE")]:
+      if crua.startsWith(cab) and
+         (crua.len == cab.len or
+          crua[cab.len] in {' ', '(', '-', ':', '/'}):
+        achou = nome
+        resto = limpa[minusculas(cab).len .. ^1].strip(
+          chars = {' ', ']', ':', '-', '/'})
+        # "CORTE / NAO-OBJETIVOS" e so cabecalho; conteudo na
+        # mesma linha ("CORTE: nao mexer em...") conta.
+        for rotulo in ["nao-objetivos", "não-objetivos",
+                       "nao objetivos", "não objetivos"]:
+          if resto.startsWith(rotulo):
+            resto = resto[rotulo.len .. ^1].strip(
+              chars = {' ', ':', '-'})
+        if unicasSignificativas(resto) < 2: resto = ""
+        break
     for (nome, chaves) in cabecalhos:
+      if achou.len > 0: break
       for chave in chaves:
         if limpa.startsWith(chave):
           let depois = if limpa.len > chave.len: limpa[chave.len] else: ' '
@@ -445,7 +484,8 @@ proc parseSecoes(raw: string): seq[Secao] =
       # Resto da linha do cabecalho: subtitulo/parentese curto nao conta,
       # mas conteudo de verdade na mesma linha (ex.: "Fixo: protocolo...")
       # conta, senao a secao some quando escrita assim.
-      conteudo = if achou in ["visao", "pronto"] or
+      conteudo = if achou in ["visao", "pronto", "corte",
+                              "orcamento"] or
                     unicasSignificativas(resto) >= 3: resto else: ""
     else:
       conteudo.add(linha & "\n")
@@ -479,19 +519,115 @@ proc metricasAncoradas(secoes: seq[Secao]): int =
       if nome in ["alvo", "verificacao", "pronto"] or containsAny(lower, rotulos):
         result += countMetrics(lower, seen)
 
+proc secaoDoDefeito(defeito: string): string =
+  ## Secao/componente dono de um defeito, p/ a linha "pior item":
+  ## a media nao pode esconder onde esta o pior problema.
+  let d = minusculas(defeito)
+  if "secoes sem conteudo" in d or "seções sem conteudo" in d:
+    "ESTRUTURA"
+  elif "orcamento" in d or "orçamento" in d: "ORCAMENTO"
+  elif "corte" in d: "CORTE/NAO-OBJETIVOS"
+  elif "rigor" in d: "RIGOR"
+  elif "restri" in d: "RESTRICOES (P0)"
+  elif "verifica" in d or "pronto" in d: "VERIFICACAO/PRONTO QUANDO"
+  elif "termos vagos" in d or "repetitivo" in d: "ANTI-VAGUEZA"
+  elif "metrica" in d or "métrica" in d: "ALVO (P1)"
+  elif "placeholder" in d or "molde" in d: "MOLDE"
+  elif "prioridades" in d: "PRIORIDADES"
+  elif "fixo" in d: "FIXO x VARIAVEL"
+  elif "ambiente" in d: "AMBIENTE"
+  elif "12 kb" in d: "TAMANHO"
+  elif "cache" in d or "prefix" in d: "CACHE"
+  elif "incompat" in d or "obrigat" in d or "proibido" in d: "CONFLITOS"
+  else: "GERAL"
+
+proc extrairRigor(texto: string):
+    tuple[rigor, semMarcador: string, conflito: bool] =
+  ## Marcador "RIGOR: leve|padrao|autonomo" numa das 3 primeiras
+  ## linhas nao vazias (o molde gerado poe na 1a). Sem marcador,
+  ## rigor e padrao e nada muda. A linha do marcador sai do
+  ## texto avaliado: "leve" e termo vago da lista e o marcador
+  ## nao pode penalizar nem inflar a VISAO. Marcador enterrado
+  ## no meio/fim nao vale (declaracao e no topo, nao truque p/
+  ## escapar das secoes); dois marcadores diferentes = conflito.
+  result.rigor = "padrao"
+  var declarado = ""
+  var naoVazias = 0
+  for linha in texto.splitLines():
+    let limpa = semAcento(minusculas(linha.strip().strip(
+      leading = true, trailing = false, chars = {'#', '*', ' '})))
+    var valor = ""
+    if limpa.startsWith("rigor:"):
+      let resto = limpa[6 .. ^1].strip()
+      for c in resto:
+        if c in Letters: valor.add(c) else: break
+    if valor in ["leve", "padrao", "autonomo"] and naoVazias < 3:
+      if declarado.len > 0 and declarado != valor:
+        result.conflito = true
+      declarado = valor
+      result.rigor = valor
+      # linha do marcador nao entra na avaliacao
+    else:
+      result.semMarcador.add(linha & "\n")
+    if linha.strip().len > 0: inc naoVazias
+
+proc faltasOrcamento(secoes: seq[Secao]): seq[string] =
+  ## O que falta p/ o ORCAMENTO do rigor autonomo estar
+  ## completo (ciclo 53): teto de rodadas com numero, teto de
+  ## custo/tempo com numero, regra de parada (teto ou 2 rodadas
+  ## sem melhorar o pior item, reportando nao-pronto),
+  ## prioridade em conflito e corte/nao-objetivos -- tudo na
+  ## secao, sem placeholder. Quem se declara autonomo sem isso
+  ## nao declarou orcamento nenhum.
+  let txt = semAcento(minusculas(conteudoSecao(secoes, "orcamento")))
+  proc linhaCom(palavras: openArray[string], digito = false): bool =
+    for linha in txt.splitLines():
+      var ok = true
+      for p in palavras:
+        if p notin linha: ok = false
+      if ok and digito:
+        ok = false
+        for c in linha:
+          if c in Digits: ok = true
+      if ok: return true
+  if not secaoOk(secoes, "orcamento", 10):
+    result.add("secao ORCAMENTO com conteudo proprio e sem placeholder")
+  if not linhaCom(["teto", "rodada"], digito = true):
+    result.add("teto de rodadas com numero")
+  if not ("custo" in txt and "tempo" in txt and
+          (linhaCom(["custo"], digito = true) or
+           linhaCom(["tempo"], digito = true))):
+    result.add("teto de custo/tempo com numero")
+  if not (("parar" in txt or "parada" in txt) and
+          "pior item" in txt and
+          ("2 rodadas" in txt or "duas rodadas" in txt) and
+          ("nao-pronto" in txt or "nao pronto" in txt)):
+    result.add("regra de parada (teto ou 2 rodadas sem melhorar " &
+               "o pior item, reportando nao-pronto)")
+  if not ("prioridade" in txt and "conflito" in txt):
+    result.add("prioridade em conflito")
+  if not ("corte" in txt and ("nao-objetivos" in txt or
+                              "nao objetivos" in txt)):
+    result.add("corte/nao-objetivos")
+
 proc analyze(raw: string, path = ""): AvaliacaoResult =
   let lower = minusculas(raw)
   # Referencias fora ANTES das aspas: aspa impar no trecho da fonte
   # ("Segunda Guerra... sem fechar) engolia o resto do molde e a
   # nota caia 19 -> 10 com placeholders sumindo (ciclo 45).
-  let lowerNoQuotes = minusculas(stripQuotedAndCode(relevant(raw)))
+  # Marcador RIGOR (ciclo 53) sai antes de tudo: nao penaliza
+  # ("leve" e termo vago), nao infla a VISAO e decide por quais
+  # secoes o pedido e avaliado. Sem marcador, texto identico.
+  let (rigor, relevanteOriginal, rigorConflito) =
+    extrairRigor(stripQuotedAndCode(relevant(raw)))
+  let leve = rigor == "leve"
+  let lowerNoQuotes = minusculas(relevanteOriginal)
 
   let active = relevant(lowerNoQuotes)
   # Secoes e placeholders da grafia original (mesmo pre-processa-
   # mento: sem aspas/codigo e sem linhas de referencia), p/ <N>
   # contar igual na secao e no total; quem le secao baixa a caixa
   # onde precisa (restricoes/alvo/fixo/verificacao).
-  let relevanteOriginal = stripQuotedAndCode(relevant(raw))
   let secoes = parseSecoes(relevanteOriginal)
   let placeholdersLista = listarPlaceholders(relevanteOriginal)
   let placeholders = placeholdersLista.len
@@ -502,47 +638,65 @@ proc analyze(raw: string, path = ""): AvaliacaoResult =
 
   # 1. Estrutura (40 pts) — presenca da secao nao basta: exige conteudo
   # proprio minimo e nenhum placeholder de molde nao preenchido nela.
+  # Rigor leve (ciclo 53): os mesmos 40 pts redistribuidos nas 5
+  # partes do molde curto (VISAO 8, ALVO 10, VERIFICACAO 8,
+  # PRONTO 6, CORTE 8) e limiares do tamanho dele; secao do
+  # molde completo ausente nao entra na lista nem pune. Sem
+  # marcador, pontos e limiares sao os de sempre, byte a byte.
   var estrutura = 0
   var secoesSemConteudo: seq[string] = @[]
 
-  let hasVisao = secaoOk(secoes, "visao", 10)
-  if hasVisao: estrutura += 5
+  let hasVisao = secaoOk(secoes, "visao", if leve: 4 else: 10)
+  if hasVisao: estrutura += (if leve: 8 else: 5)
   else: secoesSemConteudo.add("VISAO")
 
   let hasPrioridades = secaoOk(secoes, "prioridades", 6)
-  if hasPrioridades: estrutura += 6
-  else: secoesSemConteudo.add("PRIORIDADES")
+  if not leve:
+    if hasPrioridades: estrutura += 6
+    else: secoesSemConteudo.add("PRIORIDADES")
 
   let restricoesTxt = minusculas(conteudoSecao(secoes, "restricoes"))
   let hasNegativo = containsAny(restricoesTxt, ["sem ", "nenhum", "nenhuma",
     "zero ", "não ", "nao ", "proibid", "nunca"])
   let hasP0Neg = secaoOk(secoes, "restricoes", 8) and hasNegativo
-  if hasP0Neg: estrutura += 8
-  else: secoesSemConteudo.add("RESTRICOES (P0)")
+  if not leve:
+    if hasP0Neg: estrutura += 8
+    else: secoesSemConteudo.add("RESTRICOES (P0)")
 
   let alvoTxt = conteudoSecao(secoes, "alvo")
-  let hasAlvo = secaoOk(secoes, "alvo", 5) and
-                metricasAncoradas(@[("alvo", alvoTxt)]) >= 1
-  if hasAlvo: estrutura += 6
+  let ancoradasAlvo = metricasAncoradas(@[("alvo", alvoTxt)])
+  let hasAlvo = secaoOk(secoes, "alvo", 5) and ancoradasAlvo >= 1
+  if hasAlvo: estrutura += (if leve: 10 else: 6)
   else: secoesSemConteudo.add("ALVO (P1)")
 
   let hasEscopo = secaoOk(secoes, "escopo", 6)
   let hasInterfaces = secaoOk(secoes, "interfaces", 6)
-  if hasEscopo and hasInterfaces: estrutura += 5
-  if not hasEscopo: secoesSemConteudo.add("ESCOPO/CENA")
-  if not hasInterfaces: secoesSemConteudo.add("INTERFACES/CONTROLES")
+  if not leve:
+    if hasEscopo and hasInterfaces: estrutura += 5
+    if not hasEscopo: secoesSemConteudo.add("ESCOPO/CENA")
+    if not hasInterfaces: secoesSemConteudo.add("INTERFACES/CONTROLES")
 
-  let hasVerificacao = secaoOk(secoes, "verificacao", 10)
+  let hasVerificacao = secaoOk(secoes, "verificacao",
+                               if leve: 6 else: 10)
   let hasPronto = secaoOk(secoes, "pronto", 5)
-  if hasVerificacao and hasPronto: estrutura += 6
+  if leve:
+    if hasVerificacao: estrutura += 8
+    if hasPronto: estrutura += 6
+  elif hasVerificacao and hasPronto: estrutura += 6
   if not hasVerificacao: secoesSemConteudo.add("VERIFICACAO")
   if not hasPronto: secoesSemConteudo.add("PRONTO QUANDO")
+
+  let hasCorte = secaoOk(secoes, "corte", 4)
+  if leve:
+    if hasCorte: estrutura += 8
+    else: secoesSemConteudo.add("CORTE/NAO-OBJETIVOS")
 
   let fixoTxt = minusculas(conteudoSecao(secoes, "fixo"))
   let hasFixoVar = secaoOk(secoes, "fixo", 5) and
                    containsAny(fixoTxt, ["variável", "variavel"])
-  if hasFixoVar: estrutura += 4
-  else: secoesSemConteudo.add("FIXO x VARIAVEL")
+  if not leve:
+    if hasFixoVar: estrutura += 4
+    else: secoesSemConteudo.add("FIXO x VARIAVEL")
 
   # 2. Verificabilidade (35 pts) — metricas ancoradas e criterios dentro
   # das secoes certas, nao palavras soltas em qualquer lugar do texto.
@@ -568,6 +722,40 @@ proc analyze(raw: string, path = ""): AvaliacaoResult =
     "volta roteirizada", "teste unitário", "teste unitario"
   ])
   if hasCaixaPreta: verif += 10
+
+  # Criterio central medido (ciclo 52): ALVO (P1) com metrica
+  # ancorada E VERIFICACAO com como medir -- comando ou criterio
+  # executavel (teste automatizado/caixa-preta, comando, suite,
+  # exit code, medir/cronometrar, conferir com...). Numero solto
+  # na VERIFICACAO nao diz como medir; metrica em outra secao nao
+  # substitui a do ALVO. Faltando qualquer lado, nao esta pronto:
+  # o gate do check reprova mesmo com nota >= min e 0 graves
+  # (antes: nota 94 sem metrica no ALVO saia exit 0).
+  const sinaisComoMedir = ["caixa-preta", "caixa preta",
+    "teste automatizado", "testes automatizados", "teste unitário",
+    "teste unitario", "unittest", "exit code", "código de saída",
+    "codigo de saida", "comando", "rode ", "rodar", "executar",
+    "executa", "script", "suite", "suíte", "nimble test",
+    "passa se", "falha se", "medir com", "medição", "medicao",
+    "cronometr", "conferir com", "verificar com",
+    "critério executável", "criterio executavel", "--input"]
+  let verificacaoMede = hasVerificacao and
+    containsAny(verificacaoTxt, sinaisComoMedir)
+  var criterioCentralFalta: seq[string] = @[]
+  if ancoradasAlvo == 0:
+    criterioCentralFalta.add("ALVO (P1) sem metrica ancorada " &
+      "(numero com unidade ou comparador, com contexto na secao)")
+  elif not secaoOk(secoes, "alvo", 5):
+    criterioCentralFalta.add("ALVO (P1) com metrica mas sem " &
+      "conteudo proprio ou com placeholder nao preenchido")
+  if not hasVerificacao:
+    criterioCentralFalta.add("VERIFICACAO sem conteudo proprio " &
+      "ou com placeholder nao preenchido (sem como medir)")
+  elif not verificacaoMede:
+    criterioCentralFalta.add("VERIFICACAO sem como medir " &
+      "(comando ou criterio executavel: teste automatizado, " &
+      "comando, exit code, suite)")
+  let criterioCentralMedido = criterioCentralFalta.len == 0
 
   # 3. Anti-vagueza (25 pts): lista unica no topo do arquivo.
   # Escaneia `active`, nao o texto cru: referencia citada
@@ -617,7 +805,19 @@ proc analyze(raw: string, path = ""): AvaliacaoResult =
   if raw.len > 12288:
     medios.add("Prompt excede 12 KB (risco de inchaço e perda de foco)")
 
-  if not hasP0Neg:
+  if rigorConflito:
+    graves.add("Marcadores RIGOR conflitantes nas primeiras linhas " &
+               "(declare um so: leve, padrao ou autonomo)")
+  if leve and not hasVisao:
+    graves.add("RIGOR leve sem VISAO com conteudo proprio")
+  if leve and not hasCorte:
+    graves.add("RIGOR leve sem CORTE/NAO-OBJETIVOS com conteudo proprio")
+  if rigor == "autonomo":
+    let faltas = faltasOrcamento(secoes)
+    if faltas.len > 0:
+      graves.add("RIGOR autonomo sem ORCAMENTO completo: falta " &
+                 faltas.join("; "))
+  if not leve and not hasP0Neg:
     graves.add("Faltou RESTRIÇÕES (P0) com conteudo e cláusula negativa")
   if not (hasVerificacao and hasPronto):
     graves.add("Faltou VERIFICAÇÃO ou PRONTO QUANDO com conteudo proprio")
@@ -634,14 +834,14 @@ proc analyze(raw: string, path = ""): AvaliacaoResult =
   if secoesSemConteudo.len >= 4:
     medios.add("Secoes sem conteudo proprio: " & secoesSemConteudo.join(", "))
 
-  if not hasPrioridades:
+  if not leve and not hasPrioridades:
     medios.add("Faltou seção PRIORIDADES (ou sem conteudo proprio)")
-  if not hasFixoVar:
+  if not leve and not hasFixoVar:
     medios.add("Faltou seção FIXO × VARIÁVEL (ou sem conteudo proprio)")
   if foundVague.len > 0 and metrics < 2:
     medios.add("Termos vagos sem métricas numéricas de apoio")
 
-  if not secaoOk(secoes, "ambiente", 4):
+  if not leve and not secaoOk(secoes, "ambiente", 4):
     menores.add("Faltou seção AMBIENTE com conteudo")
   if metrics > 0 and metrics < 3:
     menores.add("Menos de 3 métricas ancoradas")
@@ -677,6 +877,45 @@ proc analyze(raw: string, path = ""): AvaliacaoResult =
     sinais.add("verificacao citada")
   if palavrasSignificativas(active).len >= 40: sinais.add("descricao detalhada")
 
+  # Pior item (ciclo 52): sempre nomeado, p/ a nota nao ser so a
+  # media. Ordem: grave > criterio central nao medido (bloqueia o
+  # gate) > medio > menor > componente mais fraco (pedido limpo
+  # ainda mostra onde esta o ponto mais baixo).
+  var piorItemNome, piorItemDetalhe: string
+  if graves.len > 0:
+    piorItemNome = secaoDoDefeito(graves[0])
+    piorItemDetalhe = graves[0] &
+      (if graves.len > 1: " (+" & $(graves.len - 1) &
+         " grave(s) alem deste)" else: "")
+  elif not criterioCentralMedido:
+    piorItemNome = if criterioCentralFalta[0].startsWith("ALVO"):
+                     "ALVO (P1)" else: "VERIFICACAO"
+    piorItemDetalhe = "criterio central nao medido: " &
+      criterioCentralFalta.join("; ")
+  elif medios.len > 0:
+    piorItemNome = secaoDoDefeito(medios[0])
+    piorItemDetalhe = medios[0]
+  elif menores.len > 0:
+    piorItemNome = secaoDoDefeito(menores[0])
+    piorItemDetalhe = menores[0]
+  else:
+    let componentes = [
+      ("ESTRUTURA", estrutura, 40,
+       if secoesSemConteudo.len > 0:
+         "secoes sem conteudo: " & secoesSemConteudo.join(", ")
+       else: "todas as secoes com conteudo"),
+      ("VERIFICABILIDADE", verif, 35,
+       $metrics & " metrica(s) ancorada(s)"),
+      ("ANTI-VAGUEZA", antiVag, 25,
+       if foundVague.len > 0:
+         "termos vagos: " & foundVague.toSeq().join(", ")
+       else: "nenhum termo vago")]
+    var pior = componentes[0]
+    for c in componentes:
+      if c[1] * pior[2] < pior[1] * c[2]: pior = c
+    piorItemNome = pior[0]
+    piorItemDetalhe = $pior[1] & "/" & $pior[2] & " pts; " & pior[3]
+
   result = AvaliacaoResult(
     arquivo: path,
     nota: total,
@@ -699,7 +938,12 @@ proc analyze(raw: string, path = ""): AvaliacaoResult =
     cacheHigieneOk: cacheOk,
     cacheAviso: cacheMsg,
     sinaisQualidade: sinais,
-    metricasReconhecidas: seen.toSeq.sorted()
+    metricasReconhecidas: seen.toSeq.sorted(),
+    piorItemNome: piorItemNome,
+    piorItemDetalhe: piorItemDetalhe,
+    criterioCentralMedido: criterioCentralMedido,
+    criterioCentralFalta: criterioCentralFalta,
+    rigor: rigor
   )
 
 proc evaluatePrompt*(path: string): AvaliacaoResult =
@@ -744,6 +988,10 @@ proc report*(res: AvaliacaoResult): JsonNode =
      "graves":res.graves, "medios":res.medios, "menores":res.menores,
      "cache_higiene_ok":res.cacheHigieneOk, "cache_aviso":res.cacheAviso,
      "sinais_qualidade":res.sinaisQualidade, "metricas_reconhecidas":res.metricasReconhecidas,
+     "pior_item":{"nome":res.piorItemNome, "detalhe":res.piorItemDetalhe},
+     "criterio_central_medido":res.criterioCentralMedido,
+     "criterio_central_falta":res.criterioCentralFalta,
+     "rigor":res.rigor,
      "sugestoes_termos_vagos":sugestoes}
 
 proc refine*(raw: string): JsonNode =
@@ -841,7 +1089,14 @@ when isMainModule:
     echo report(res)
   else:
     echo "Arquivo: ", res.arquivo
+    if res.graves.len > 0:
+      echo "GRAVES (", res.graves.len, ") — reprova mesmo com nota alta:"
+      for g in res.graves: echo "  [GRAVE] ", g
     echo "Nota: ", resumoNota(res)
+    echo "pior item: ", res.piorItemNome, " (", res.piorItemDetalhe, ")"
+    if not res.criterioCentralMedido:
+      echo "criterio central nao medido: ",
+           res.criterioCentralFalta.join("; ")
     echo "Metricas numericas: ", res.metricasCount,
          " | Termos vagos: ", (if res.termosVagos.len == 0: "nenhum" else: res.termosVagos.join(", "))
     if res.nota < 80 and res.sinaisQualidade.len >= 3:
@@ -849,7 +1104,6 @@ when isMainModule:
            " (a nota mede aderencia ao protocolo; o pedido ja e concreto)"
     echo "Cache higiene: ", res.cacheAviso
     echo "Defeitos -> Graves: ", res.graves.len, ", Medios: ", res.medios.len, ", Menores: ", res.menores.len
-    for g in res.graves: echo "  [GRAVE] ", g
     for m in res.medios: echo "  [MEDIO] ", m
     for mn in res.menores: echo "  [MENOR] ", mn
   sairCli(0)
