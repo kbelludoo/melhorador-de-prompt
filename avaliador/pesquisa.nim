@@ -441,6 +441,20 @@ proc termosComLetra(termos: seq[string]): int =
 proc mencionaEspecificoTexto(texto, consulta: string): bool
   # Definida abaixo, com os termos especificos (ciclo 19).
 
+proc termoPrincipal*(termos: seq[string]): string =
+  ## Termo mais longo fora os genericos: assunto provavel do
+  ## pedido ("temporizador cozinha nim" -> temporizador, nao
+  ## cozinha; "resumo detalhado livro dom casmurro" -> casmurro,
+  ## detalhado e generico; "plano marketing loja roupas" ->
+  ## marketing, nao roupas).
+  const genericos = ["detalhado", "detalhada", "completo",
+    "completa", "simples", "rapido", "rapida", "facil", "novo",
+    "nova", "melhor", "programa", "aplicativo", "sistema",
+    "plano", "resumo", "receita", "roteiro", "controle"]
+  for t in termos:
+    if t notin genericos and t.len > result.len: result = t
+  if result.len == 0 and termos.len > 0: result = termos[^1]
+
 proc relevanteParaEscopo(f: Fonte, termos: seq[string],
                          consulta = ""): bool =
   ## Fato do ESCOPO exige titulo do assunto e cobertura do pedido:
@@ -459,6 +473,14 @@ proc relevanteParaEscopo(f: Fonte, termos: seq[string],
   if consulta.len > 0 and a.titulo >= 1 and a.letras >= 1 and
      mencionaEspecificoTexto(f.trecho, consulta):
     return true
+  # Wikipedia com o termo principal no titulo e o assunto, mesmo
+  # cobrindo 1 termo so ("Tecnica pomodoro" p/ "relogio pomodoro
+  # nim"; "Portal do Servidor" nao tem "http" no titulo).
+  if f.ehWikipedia:
+    let principal = termoPrincipal(termos)
+    if principal.len >= 5 and
+       principal in tokensRelevancia(f.titulo):
+      return true
   let minimo = if termosComLetra(termos) >= 2: 2 else: 1
   a.letras >= minimo and (a.titulo >= 1 or a.trecho >= 2)
 
@@ -1073,15 +1095,13 @@ proc fonteWikipedia*(consulta: string,
   # subconsulta parcial que o perde nao pode aceitar artigo de
   # outro assunto ("resumo livro dom" -> Dom Quixote, sem
   # "casmurro"; "jogo cobrinha" mantem "cobrinha" e acha Serpente).
-  var principal = ""
-  let termosConsulta = termosRelevancia(consulta)
-  # Assunto costuma fechar o pedido: principal sai dos 2 ultimos
-  # termos, senao adjetivo longo do meio ("resumo detalhado do
-  # livro dom casmurro") vira principal e rejeita o artigo certo.
-  for t in termosConsulta[max(0, termosConsulta.len - 2) .. ^1]:
-    if t.len > principal.len: principal = t
+  let principal = termoPrincipal(termosRelevancia(consulta))
   for lang in ["pt", "en"]:
     for sub in subconsultasWiki(termos):
+      # Parcial perdendo 2+ termos perde o assunto: "plano
+      # marketing loja roupas" -> "loja roupas" achava a marca
+      # Taco. Perder 1 (nim, resumo) e o caso que a parcial resolve.
+      if sub.len < termos.len - 1: continue
       if restanteSegundos(prazo) <= 0.05: return @[]
       let achada = wikiUma(lang, sub, prazo)
       if achada.len == 0: continue
@@ -1090,6 +1110,14 @@ proc fonteWikipedia*(consulta: string,
            achada[0].titulo & " " & achada[0].trecho):
         continue
       return achada
+    # Ultima tentativa: so o termo principal, titulo tendo que
+    # conte-lo ("relogio pomodoro nim" -> "Tecnica pomodoro";
+    # "cobrinha" sozinha nao aceita Trio Nordestino).
+    if principal.len >= 5 and restanteSegundos(prazo) > 0.05:
+      let achada = wikiUma(lang, @[principal], prazo)
+      if achada.len > 0 and
+         principal in tokensRelevancia(achada[0].titulo):
+        return achada
   @[]
 
 # --- Cache de fontes por consulta+nivel+mercado (TTL 6h) ---
