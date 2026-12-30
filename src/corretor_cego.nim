@@ -35,7 +35,7 @@ import ../avaliador/pesquisa
 import ../avaliador/melhorar  # molde/dicas/melhorar: fonte unica CLI+web
 import ../avaliador/ambiente  # console/argumentos UTF-8 no Windows
 
-const Versao = "0.3.0"
+const Versao = "0.4.0"
 
 proc ajuda() =
   echo """corretor-cego """ & Versao & """ — Protocolo Corretor Cego

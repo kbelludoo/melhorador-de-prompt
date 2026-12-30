@@ -1,6 +1,6 @@
 # Changelog
 
-## Não lançado
+## 0.4.0 — 2026-12-29
 
 - DuckDuckGo lite como segunda fonte e ESCOPO por cobertura: Bing RSS devolvia lixo para tema comum em pt ("treino academia iniciantes" virava brilho de tela do Windows) e fonte fraca de 1 termo para "bot telegram nim"; agora, se nenhuma fonte cobre o assunto, o DuckDuckGo lite entra com o mesmo filtro, sem duplicar URL e dentro do teto total (limite: DDG responde 202/captcha sob volume; cache de 6h e aviso honesto cobrem). ESCOPO abre com a maior cobertura — Wikipedia só é exclusiva se cobre tão bem quanto a melhor outra fonte ("lista de compras" não vira lista de países por PPC) — e artigo Wikipedia só entra mencionando o termo principal dos 2 últimos termos ("Dom Casmurro" não vira Dom Quixote, "jogo de xadrez em nim" acha Xadrez). Suítes completas 7/7 verdes.
 - Wikipedia tenta subconsultas: pedido com termo de tecnologia/formato contaminava a busca ("jogo cobrinha nim" = 0 hits na pt, ESCOPO sem fato mesmo na profunda); agora a busca tenta a consulta completa e depois parciais de 2+ termos tirando o termo da ponta (teto 5, pt antes de en), mantendo a trava de cobertura título+snippet da subconsulta — "jogo cobrinha" acha "Serpente (jogo eletrônico)" e o ESCOPO nasce com o fato citado; "Uno 94" segue com o fato de 1994 e nota igual. Teste sem rede das subconsultas e da escolha do título; suítes pesquisa 35/35, CLI 29/29, cache 9/9, refino 10/10.

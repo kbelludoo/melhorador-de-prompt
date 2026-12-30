@@ -1,6 +1,6 @@
 # Package
 
-version       = "0.3.0"
+version       = "0.4.0"
 author        = "kbelludoo"
 description   = "Melhorador de Prompt - Protocolo Corretor Cego: CLI corretor-cego, avaliador estatico e pacote de auditoria cega em Nim, zero dependencias"
 license       = "PolyForm-Noncommercial-1.0.0"
