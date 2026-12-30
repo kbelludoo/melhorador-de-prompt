@@ -17,6 +17,12 @@ type
     cacheHigieneOk*: bool
     cacheAviso*: string
     secoesSemConteudo*: seq[string]
+    # Secoes que de fato contem placeholder <...> (ciclo 58): o
+    # resumo "Falta preencher: N placeholders nas secoes: ..."
+    # usava secoesSemConteudo, que e outra lista (secao reprovada
+    # no conteudo minimo) -- citava VISAO preenchida e omitia
+    # ENTREGAS/AMBIENTE/ORCAMENTO, onde o placeholder estava.
+    secoesComPlaceholder*: seq[string]
     placeholdersNaoPreenchidos*: int
     placeholdersLista*: seq[string]
     # Penalidades fora dos 3 componentes (ciclo 20 rodada 2): a nota
@@ -496,6 +502,29 @@ proc conteudoSecao(secoes: seq[Secao], nome: string): string =
     if n == nome:
       result.add(c & "\n")
 
+proc secoesComPlaceholderDe(secoes: seq[Secao]): seq[string] =
+  ## Nome de exibicao das secoes com placeholder de molde, na
+  ## ordem em que aparecem, sem repetir. Mesma fonte unica de
+  ## contagem (listarPlaceholders via placeholdersNaoPreenchidos)
+  ## e mesmas secoes ja parseadas p/ a nota: nao muda nota nem
+  ## secoesSemConteudo, so diz onde o <...> esta de verdade
+  ## (inclui ENTREGAS/AMBIENTE/ORCAMENTO/CORTE, que nao entram
+  ## na lista de secoes sem conteudo do molde padrao).
+  const nomes = [("visao", "VISAO"), ("prioridades", "PRIORIDADES"),
+    ("restricoes", "RESTRICOES (P0)"), ("alvo", "ALVO (P1)"),
+    ("escopo", "ESCOPO/CENA"),
+    ("interfaces", "INTERFACES/CONTROLES"),
+    ("verificacao", "VERIFICACAO"), ("pronto", "PRONTO QUANDO"),
+    ("entregas", "ENTREGAS"), ("ambiente", "AMBIENTE"),
+    ("orcamento", "ORCAMENTO"), ("corte", "CORTE/NAO-OBJETIVOS"),
+    ("fixo", "FIXO x VARIAVEL")]
+  for (nome, conteudo) in secoes:
+    if placeholdersNaoPreenchidos(conteudo) == 0: continue
+    var exibicao = nome.toUpperAscii()
+    for (chave, rotulo) in nomes:
+      if chave == nome: exibicao = rotulo
+    if exibicao notin result: result.add(exibicao)
+
 proc secaoOk(secoes: seq[Secao], nome: string, minUnicas: int): bool =
   ## Secao presente, com conteudo proprio minimo e sem molde nao preenchido.
   let c = conteudoSecao(secoes, nome)
@@ -925,6 +954,7 @@ proc analyze(raw: string, path = ""): AvaliacaoResult =
     metricasCount: distinctMetrics,
     ancoradas: metrics,
     secoesSemConteudo: secoesSemConteudo,
+    secoesComPlaceholder: secoesComPlaceholderDe(secoes),
     placeholdersNaoPreenchidos: placeholders,
     placeholdersLista: placeholdersLista,
     penalidadePlaceholders: penalidadePlaceholders,
@@ -982,7 +1012,7 @@ proc report*(res: AvaliacaoResult): JsonNode =
   %*{"arquivo":res.arquivo, "nota":res.nota, "estrutura":res.estrutura,
      "verificabilidade":res.verificabilidade, "anti_vagueza":res.antiVagueza,
      "metricas_count":res.metricasCount, "metricas_ancoradas":res.ancoradas,
-     "secoes_sem_conteudo":res.secoesSemConteudo, "placeholders_nao_preenchidos":res.placeholdersNaoPreenchidos, "placeholders_lista":res.placeholdersLista,
+     "secoes_sem_conteudo":res.secoesSemConteudo, "secoes_com_placeholder":res.secoesComPlaceholder, "placeholders_nao_preenchidos":res.placeholdersNaoPreenchidos, "placeholders_lista":res.placeholdersLista,
      "penalidade_placeholders":res.penalidadePlaceholders, "penalidade_conflitos":res.penalidadeConflitos,
      "penalidade_tamanho":res.penalidadeTamanho, "ajuste_limite":res.ajusteLimite, "termos_vagos":res.termosVagos,
      "graves":res.graves, "medios":res.medios, "menores":res.menores,

@@ -58,11 +58,24 @@ proc termosConsulta(pedido: string): seq[string] =
     "montar", "construa", "constroi", "construir", "implemente",
     "implementa", "implementar", "quero", "preciso",
     "gostaria", "desenvolva", "desenvolve", "desenvolver", "gere", "gera",
-    "gerar", "escreva", "escreve",
+    "gerar", "escreva", "escreve", "planeje", "planeja", "planejar",
+    # Ciclo 56 (uso real): "escolha um celular Samsung Galaxy A55"
+    # e "abra uma barbearia" mantinham o verbo na consulta e a
+    # Wikipedia devolvia a definicao de "Escolha" como fato.
+    "escolha", "escolhe", "escolher", "abra", "abre", "abrir",
+    "compre", "comprar", "ache", "achar", "encontre", "encontrar",
+    "sugira", "sugerir", "recomende", "recomendar", "organize",
+    "organizar", "prepare", "preparar", "calcule", "calcular",
+    "compare", "comparar", "analise", "analisar", "revise",
+    "revisar", "corrija", "corrigir", "melhore", "melhorar",
+    "atualize", "atualizar", "instale", "instalar", "configure",
+    "configurar", "venda", "vender", "alugue", "alugar",
+    "contrate", "contratar", "estude", "estudar",
     "make", "create", "build", "implement", "write", "generate",
     "please", "por", "favor", "um", "uma", "uns", "umas", "o", "a",
     "os", "as", "de", "do", "da", "dos", "das", "para", "pra", "com",
     "em", "no", "na", "nos", "nas", "ao", "aos", "e", "que", "me",
+    "ate",
     "the", "an", "of", "for", "to", "with", "in", "on", "and"]
   # Formato da entrega nao e assunto: "video de tenis de corrida"
   # pesquisa "tenis corrida" (com "video", a Wikipedia pt devolve
@@ -123,8 +136,12 @@ proc consultaDoPedido*(texto: string): string =
   ## limparConsulta. "[VISAO] monte uma bicicleta aro 29" ->
   ## "bicicleta aro 29". Cabecalho de secao, referencia citada e
   ## sugestao nao sao assunto; "[VISAO] Pedido original" (molde do
-  ## refine) aponta p/ a linha seguinte. Max. 10 palavras: VISAO
-  ## longa com metrica nao vira consulta inteira.
+  ## refine) aponta p/ a linha seguinte. Max. 10 termos do
+  ## assunto (depois de limpar verbo/stopword): VISAO longa com
+  ## metrica nao vira consulta inteira, mas o teto nao come a
+  ## quantidade do fim ("...para 12 pessoas com 300g de farinha"
+  ## cortava em 10 palavras brutas e perdia "300g farinha";
+  ## "...5000 reais em 7 dias" perdia "7 dias", ciclo 55).
   const cabecalhos = ["prioridades", "restricoes", "alvo", "escopo",
     "interfaces", "verificacao", "pronto quando", "entregas",
     "ambiente", "fixo"]
@@ -155,7 +172,6 @@ proc consultaDoPedido*(texto: string): string =
     break
   candidato = candidato.strip(chars = {'#', '-', '*', ' '})
   var palavras = strutils.splitWhitespace(candidato)
-  if palavras.len > 10: palavras = palavras[0 ..< 10]
   # Adjetivo vago nao e assunto: "bicicleta aro 29 rapida" pesquisa
   # "bicicleta aro 29" (lista unica do avaliador, sem duplicar).
   var vagos: seq[string] = @[]
@@ -163,7 +179,11 @@ proc consultaDoPedido*(texto: string): string =
   palavras = palavras.filterIt(
     semAcento(it.strip(chars = {'.', ',', ';', ':', '!', '?'})) notin vagos)
   if palavras.len == 0: return ""
-  limparConsulta(palavras.join(" "))
+  # Teto DEPOIS da limpeza: 10 termos do assunto, nao 10 palavras
+  # brutas contando verbo/stopword (ciclo 55, ver acima).
+  var termos = strutils.splitWhitespace(limparConsulta(palavras.join(" ")))
+  if termos.len > 10: termos = termos[0 ..< 10]
+  termos.join(" ")
 
 proc desescaparXml(s: string): string =
   ## Entidades XML/HTML comuns + numericas decimais/hexadecimais.
@@ -410,10 +430,130 @@ proc termosRelevancia(consulta: string): seq[string] =
   for t in tokensRelevancia(limparConsulta(consulta)):
     if t.len >= 2 and t notin result: result.add(t)
 
+const TermosGenericosAssunto = ["detalhado", "detalhada", "completo",
+  "completa", "simples", "rapido", "rapida", "facil", "novo",
+  "nova", "melhor", "programa", "aplicativo", "sistema",
+  "plano", "resumo", "receita", "roteiro", "controle", "orcamento",
+  # Ciclo 56 (uso real): palavra de dinheiro/formato virava o
+  # termo principal (mais longa) e o artigo de definicao entrava
+  # como fato -- "investimento" na barbearia (profunda) e
+  # "escolha" no celular Galaxy A55, igual "orcamento" no 55.
+  "investimento", "preco", "valor", "custo", "reais", "real",
+  "dinheiro", "escolha", "estudo", "negocio", "empresa",
+  # Ciclo 57 (uso real): possessivo e unidade de medida contavam
+  # como cobertura do assunto -- "dieta meu cachorro 5 anos 12
+  # kg" aceitou dieta humana p/ emagrecer (dieta + kg no titulo)
+  # como fato do leve, sem mencionar cachorro. Unidade/idade/
+  # possessivo nao provam assunto, igual numero solto.
+  "meu", "minha", "meus", "minhas", "kg", "grama", "quilograma",
+  "litro", "ml", "cm", "mm", "km", "min", "minuto", "hora",
+  "dia", "semana", "mes", "mese", "ano", "polegada",
+  # Ciclo 59 (uso real): comodo e tipo de imovel contavam como
+  # cobertura do assunto -- "mudanca apartamento 3 quartos sala
+  # cozinha banheiro 2 dias" aceitou planta de apartamento e
+  # anuncio de aluguel nas referencias (apartamento + quartos
+  # no titulo), sem mencionar mudanca. Comodo/imovel e
+  # contexto e tamanho do servico, nao o servico; sem termo de
+  # servico no pedido, o fallback por letras mantem o imovel
+  # como assunto ("apartamento 3 quartos" acha aluguel).
+  "apartamento", "quarto", "sala", "cozinha", "banheiro",
+  # Ciclo 60 (uso real): "aquecimento solar 200 litros casa 4
+  # pessoas 8000 reais" voltou sem fonte embora a pesquisa
+  # trouxesse o kit certo -- casa/pessoas/reais depois da
+  # quantidade viravam termo obrigatorio (termosObrigatorios
+  # so exclui generico) e derrubavam a fonte do assunto, e
+  # anuncio so de casa/pessoas/reais entrava provado pelo
+  # contexto. Casa e imovel (ciclo 59), pessoa e quantidade
+  # e "reai" e o token de "reais" sem o plural, que nunca
+  # casava com o generico "reais" acima.
+  "casa", "pessoa", "reai",
+  # Ciclo 61 (uso real): definicao generica "Pagamento
+  # (Wikipedia pt)" entrou nas referencias da loja virtual
+  # provada so por "pagamento" -- palavra de dinheiro, igual
+  # orcamento/investimento acima; quem prova a loja e
+  # loja/virtual/pix/roupa, nao o conceito de pagamento.
+  "pagamento",
+  # Ciclo 62 (uso real): podcast "12 episodios sobre
+  # futebol brasileiro" trouxe como fato do ESCOPO
+  # "Brasileiros (Wikipedia pt)" (Constituicao) -- a
+  # palavra mais longa virava termo principal e o titulo
+  # casava. Adjetivo de nacionalidade e contexto, igual
+  # casa/pagamento; quem prova e podcast/episodio/futebol.
+  # Sem outro termo de assunto, o fallback por letras
+  # mantem "brasileiros" como assunto da busca. Com ele
+  # fora, "episodio" virava o principal e o fato virou
+  # "Lista de filmes e episodios da Turma da Monica" --
+  # episodio e formato/contagem (igual serie), nao prova
+  # podcast nem futebol.
+  "brasileiro", "brasileira", "episodio",
+  # Ciclo 63 (uso real): "energia solar casa 4 pessoas
+  # conta luz 600 reais mes" (leve) trouxe como fato a
+  # definicao de fisica "Energia (Wikipedia es)" --
+  # "energia" e a palavra mais longa e virava o termo
+  # principal, casando o titulo; quem prova o assunto e
+  # solar/conta/luz, nao o conceito de energia (igual
+  # pagamento, ciclo 61). E "aula piano online" trouxe
+  # teclado da marca AULA provado so por "aula" -- aula
+  # e formato (igual episodio, ciclo 62), quem prova e
+  # piano/online. No mesmo pedido, "8 anos 2 vezes
+  # semana" fazia "veze" (token de "vezes" sem o plural)
+  # virar termo obrigatorio depois da unidade e derrubar
+  # a fonte certa de piano -- frequencia e contexto,
+  # igual semana/mes acima. Sem outro termo de assunto,
+  # o fallback por letras mantem energia/aula como
+  # assunto da busca.
+  "energia", "aula", "vez", "veze",
+  # Ciclo 64 (uso real): "food truck hamburguer cardapio
+  # 8 itens 100 lanches dia" (autonomo) voltou sem fonte
+  # embora a consulta curta achasse cardapio de food
+  # truck -- no mercado en-US o Bing devolveu so a
+  # definicao "Food (Wikipedia en)" e restaurante de
+  # Phoenix, provados so pela palavra "food", e fonte
+  # fraca na lista bloqueia a retentativa no outro
+  # mercado (buscarFontesBase so retenta se o filtro
+  # esvaziar). "food" e comida em geral, nao prova
+  # food truck; quem prova e truck/hamburguer/cardapio.
+  # Sem outro termo de assunto, o fallback por letras
+  # mantem "food" como assunto da busca.
+  "food"]
+  ## Formato/adjetivo do pedido, nao assunto: "plano" casando com
+  ## "Plano, Texas" nao prova nada sobre o aquario (ciclo 54) e
+  ## "orcamento" casando com o artigo de definicao da Wikipedia
+  ## nao prova nada sobre a viagem p/ Lisboa (ciclo 55).
+
+proc termosAssunto(termos: seq[string]): seq[string] =
+  ## Termos com letra fora os genericos: a cobertura que conta.
+  ## Numero sozinho nunca conta ("40" em pagina qualquer nao e
+  ## cobertura do assunto) e generico sozinho tambem nao.
+  for t in termos:
+    if t.anyIt(it.isAlphaAscii) and t notin TermosGenericosAssunto:
+      result.add(t)
+
+proc termosObrigatorios*(consulta: string): seq[string] =
+  ## Termo raro depois de numero+unidade e o assunto especifico
+  ## que nao pode cair da consulta nem da fonte: "aquario 40
+  ## litros pra betta" -> betta (a parcial da Wikipedia descartava
+  ## o betta e trazia aquario generico/AquaRio, ciclo 54);
+  ## "alongamento 10 min" nao tem termo depois da unidade.
+  const unidades = ["litro", "ml", "mililitro", "l", "kg", "g",
+    "grama", "cm", "mm", "metro", "km", "min", "minuto", "hora",
+    "dia", "semana", "mes", "ano", "polegada", "pol", "watt", "w",
+    "volt", "v", "ampere", "hz", "gb", "mb", "tb"]
+  let toks = tokensRelevancia(limparConsulta(consulta))
+  for i in 0 ..< toks.len - 2:
+    if toks[i].len > 0 and toks[i].allIt(it.isDigit) and
+       toks[i + 1] in unidades:
+      for t in toks[i + 2 .. ^1]:
+        if t.len >= 2 and t.anyIt(it.isAlphaAscii) and
+           t notin TermosGenericosAssunto and t notin result:
+          result.add(t)
+      break
+
 proc acertos(f: Fonte, termos: seq[string]):
-    tuple[titulo, trecho, letras: int] =
+    tuple[titulo, trecho, letras, assunto, tituloAssunto: int] =
   ## Termos distintos da consulta no titulo/trecho; `letras` conta
-  ## so termo com letra (numero solto, ex. "29", nao prova assunto).
+  ## so termo com letra (numero solto, ex. "29", nao prova
+  ## assunto) e `assunto` exclui tambem o generico ("plano").
   let tit = tokensRelevancia(f.titulo)
   let tre = tokensRelevancia(f.trecho)
   for t in termos:
@@ -423,16 +563,33 @@ proc acertos(f: Fonte, termos: seq[string]):
     if noTrecho: inc result.trecho
     if (noTitulo or noTrecho) and t.anyIt(it.isAlphaAscii):
       inc result.letras
+      if t notin TermosGenericosAssunto:
+        inc result.assunto
+        if noTitulo: inc result.tituloAssunto
+
+proc casaObrigatorios(f: Fonte, consulta: string): bool =
+  ## Sem termo obrigatorio, sempre casa; com ele ("betta"), a
+  ## fonte tem que menciona-lo no titulo ou no trecho.
+  let obrigatorios = termosObrigatorios(consulta)
+  if obrigatorios.len == 0: return true
+  let toks = tokensRelevancia(f.titulo & " " & f.trecho)
+  obrigatorios.anyIt(it in toks)
 
 proc filtrarFontesIrrelevantes*(fontes: seq[Fonte],
                                 consulta: string): seq[Fonte] =
-  ## Fora fonte sem nenhum termo (com letra) da consulta em
-  ## titulo/trecho: "bicicleta aro 29" no Bing en-US devolveu 5/5
-  ## paginas da lei de dados da Indonesia. Sem consulta, nao filtra.
+  ## Fora fonte sem termo do assunto em titulo/trecho:
+  ## "bicicleta aro 29" no Bing en-US devolveu 5/5 paginas da lei
+  ## de dados da Indonesia, e "plano aquario 40 litros betta"
+  ## trazia "Plano, Texas" casando so o generico "plano" + o
+  ## numero 40 (ciclo 54). Sem consulta, nao filtra.
   let termos = termosRelevancia(consulta)
   if termos.len == 0: return fontes
+  let temAssunto = termosAssunto(termos).len > 0
   for f in fontes:
-    if f.acertos(termos).letras >= 1: result.add(f)
+    let a = f.acertos(termos)
+    if (if temAssunto: a.assunto >= 1 else: a.letras >= 1) and
+       f.casaObrigatorios(consulta):
+      result.add(f)
 
 proc termosComLetra(termos: seq[string]): int =
   for t in termos:
@@ -447,12 +604,9 @@ proc termoPrincipal*(termos: seq[string]): string =
   ## cozinha; "resumo detalhado livro dom casmurro" -> casmurro,
   ## detalhado e generico; "plano marketing loja roupas" ->
   ## marketing, nao roupas).
-  const genericos = ["detalhado", "detalhada", "completo",
-    "completa", "simples", "rapido", "rapida", "facil", "novo",
-    "nova", "melhor", "programa", "aplicativo", "sistema",
-    "plano", "resumo", "receita", "roteiro", "controle"]
   for t in termos:
-    if t notin genericos and t.len > result.len: result = t
+    if t notin TermosGenericosAssunto and t.len > result.len:
+      result = t
   if result.len == 0 and termos.len > 0: result = termos[^1]
 
 proc relevanteParaEscopo(f: Fonte, termos: seq[string],
@@ -465,24 +619,98 @@ proc relevanteParaEscopo(f: Fonte, termos: seq[string],
   ## 29" (entra a que fala do aro). ESCOPO sem fato e melhor que
   ## fato de outro assunto ou generico demais p/ parametrizar.
   ## Excecao do termo especifico: frase com o ano/aro no trecho +
-  ## assunto no titulo ja prova relevancia, mesmo sem cobrir o
-  ## 2o termo ("Bicicleta" es com "ruedas de 29 pulgadas" p/
+  ## termo do assunto ja prova relevancia, mesmo sem cobrir o 2o
+  ## termo ("Bicicleta" es com "ruedas de 29 pulgadas" p/
   ## "bicicleta aro 29": falta "aro", sobra especificidade).
+  ## Numero sozinho nao conta como cobertura e generico ("plano")
+  ## tambem nao: "Plano, Texas" com "40" no trecho fica fora de
+  ## "plano aquario 40 litros betta", e aquario generico sem
+  ## "betta" (termo obrigatorio) tambem (ciclo 54).
   if termos.len == 0: return true
+  if consulta.len > 0 and not f.casaObrigatorios(consulta):
+    return false
   let a = f.acertos(termos)
-  if consulta.len > 0 and a.titulo >= 1 and a.letras >= 1 and
+  let assunto = termosAssunto(termos)
+  let principal = termoPrincipal(termos)
+  let principalCasa = principal.len > 0 and principal in
+    tokensRelevancia(f.titulo & " " & f.trecho)
+  if consulta.len > 0 and a.titulo >= 1 and a.assunto >= 1 and
+     (a.assunto >= 2 or principalCasa or
+      termosObrigatorios(consulta).len > 0) and
      mencionaEspecificoTexto(f.trecho, consulta):
     return true
   # Wikipedia com o termo principal no titulo e o assunto, mesmo
   # cobrindo 1 termo so ("Tecnica pomodoro" p/ "relogio pomodoro
   # nim"; "Portal do Servidor" nao tem "http" no titulo).
-  if f.ehWikipedia:
-    let principal = termoPrincipal(termos)
+  if f.ehWikipedia and a.assunto >= 1:
     if principal.len >= 5 and
        principal in tokensRelevancia(f.titulo):
       return true
-  let minimo = if termosComLetra(termos) >= 2: 2 else: 1
-  a.letras >= minimo and (a.titulo >= 1 or a.trecho >= 2)
+  # Termo obrigatorio no titulo e o assunto, mesmo cobrindo 1
+  # termo so: artigo "Betta" entra p/ "aquario 40 litros betta"
+  # mesmo sem citar aquario/litros no trecho (ciclo 54).
+  if consulta.len > 0 and a.assunto >= 1 and
+     termosObrigatorios(consulta).anyIt(
+       it in tokensRelevancia(f.titulo)):
+    return true
+  let cobertura = if assunto.len > 0: a.assunto else: a.letras
+  let minimo = if (if assunto.len > 0: assunto.len
+                   else: termosComLetra(termos)) >= 2: 2 else: 1
+  cobertura >= minimo and (a.titulo >= 1 or a.trecho >= 2)
+
+proc dominioFonte*(url: string): string =
+  ## Host da URL p/ deduplicar: sem esquema, www, porta nem
+  ## caminho ("https://www.exemplo.com/a" e
+  ## "http://exemplo.com:8080/b" sao o mesmo dominio;
+  ## pt.wikipedia.org e en.wikipedia.org sao hosts distintos).
+  var resto = url.strip().toLowerAscii()
+  let esquema = resto.find("://")
+  if esquema >= 0: resto = resto[esquema + 3 .. ^1]
+  let arroba = resto.rfind('@')
+  if arroba >= 0 and (resto.find('/') < 0 or
+                      arroba < resto.find('/')):
+    resto = resto[arroba + 1 .. ^1]
+  var fim = resto.len
+  for sep in ['/', '?', '#', ':']:
+    let pos = resto.find(sep)
+    if pos >= 0 and pos < fim: fim = pos
+  result = resto[0 ..< fim].strip(chars = {'.'})
+  if result.startsWith("www."): result = result[4 .. ^1]
+  if result.len == 0: result = url.strip().toLowerAscii()
+
+proc pontuarFonte(f: Fonte, termos: seq[string],
+                  consulta: string): int =
+  ## Melhor fonte do dominio: cobertura do assunto, titulo do
+  ## assunto, frase especifica no trecho e Wikipedia pesam;
+  ## tamanho do trecho so desempata (teto p/ nao premiar verboso).
+  let a = f.acertos(termos)
+  result = a.assunto * 10 + a.tituloAssunto * 5 +
+    min(f.trecho.len, 300) div 25
+  if f.ehWikipedia: result += 8
+  if consulta.len > 0 and
+     mencionaEspecificoTexto(f.trecho, consulta):
+    result += 12
+
+proc dedupeFontesDominio*(fontes: seq[Fonte],
+                          consulta = ""): seq[Fonte] =
+  ## Uma fonte por dominio no ESCOPO/referencias (ciclo 54): o
+  ## mesmo site repetido nao vira 3 fatos nem 3 referencias.
+  ## Fica a melhor do dominio (pontuarFonte), na posicao em que
+  ## o dominio apareceu primeiro; empate fica a primeira.
+  let termos = termosRelevancia(consulta)
+  var dominios: seq[string] = @[]
+  var pontos: seq[int] = @[]
+  for f in fontes:
+    let dominio = dominioFonte(f.url)
+    let p = f.pontuarFonte(termos, consulta)
+    let pos = dominios.find(dominio)
+    if pos < 0:
+      dominios.add(dominio)
+      pontos.add(p)
+      result.add(f)
+    elif p > pontos[pos]:
+      pontos[pos] = p
+      result[pos] = f
 
 proc ehNumero(t: string): bool =
   t.len > 0 and t.allIt(it.isDigit)
@@ -499,21 +727,52 @@ proc frasesEspecificas(consulta: string): seq[seq[string]] =
   ## "bicicleta aro 29" -> aro 29, 29 polegadas, 29 pol, 29er, 29;
   ## "Fiat Uno 1994" -> 1994, 94. Ano curto so expande de 70..99
   ## ("iphone 15" nao vira 2015; 15 continua termo especifico) e
-  ## numero depois de aro/tamanho e medida, nao ano. Sem numero,
-  ## vazio: pedido sem termo especifico nao ganha busca nova.
+  ## numero depois de aro/tamanho e medida, nao ano. Numero de
+  ## QUANTIDADE nao e termo especifico: "12 pessoas", "5000
+  ## reais", "300g", "60kg" sao quanto, nao modelo/ano/medida --
+  ## tratar como especifico disparava busca complementar "ficha
+  ## tecnica" e aviso falso de fato generico mesmo com fonte
+  ## trazendo "R$ 5.000" (ciclo 55). Sem numero, vazio: pedido
+  ## sem termo especifico nao ganha busca nova.
   let palavras = strutils.splitWhitespace(limparConsulta(consulta))
   var norm: seq[seq[string]] = @[]
   for p in palavras: norm.add(tokensRelevancia(p))
   proc por(i: int): string =
     if i >= 0 and i < norm.len and norm[i].len == 1: norm[i][0]
     else: ""
+  # Unidade de quantidade logo depois do numero (token ja sem
+  # plural: pessoas->pessoa, reais->reai, dias->dia): o numero
+  # e quanto, nao modelo/ano. "polegada/pol" ficam fora: medida
+  # de aro continua especifica (tratada abaixo).
+  const unidadesQuantidade = ["pessoa", "reai", "real", "dia",
+    "semana", "mese", "mes", "ano", "hora", "minuto", "min",
+    "segundo", "litro", "ml", "mililitro", "kg", "g", "grama",
+    "cm", "mm", "metro", "km", "watt", "w", "volt", "v",
+    "ampere", "hz", "gb", "mb", "tb", "unidade", "fatia",
+    "xicara", "colher", "dose", "serie", "repeticao", "repeticoe",
+    # Ciclo 61 (uso real): "1800 calorias" (marmita) e "50
+    # produtos" (loja) viravam termo especifico, com aviso de
+    # limite falso e busca complementar -- caloria e produto
+    # sao quantidade (quanto), igual pessoa/reais/litro; nao
+    # modelo/ano/medida como 12000 BTU, Uno 94 ou aro 29.
+    "caloria", "produto"]
+  # Unidade colada no numero ("300g", "60kg", "10min"): idem.
+  # "29er" (sufixo er) e "rx6600" (letra antes) continuam modelo.
+  const unidadesColadas = ["g", "kg", "mg", "ml", "l", "cm",
+    "mm", "m", "km", "min", "h", "w", "v", "hz", "gb", "mb", "tb"]
+  proc ehQuantidadeColada(t: string): bool =
+    var i = 0
+    while i < t.len and t[i].isDigit: inc i
+    i > 0 and i < t.len and t[i .. ^1] in unidadesColadas
   for i, toks in norm:
     var novas: seq[seq[string]] = @[]
     if toks.len == 1 and ehNumero(toks[0]):
       let n = toks[0]
       let antes = por(i - 1)
       let depois = por(i + 1)
-      if antes in ["aro", "tamanho", "medida"] or
+      if depois in unidadesQuantidade:
+        discard  # quantidade ("12 pessoas"): sem frase especifica
+      elif antes in ["aro", "tamanho", "medida"] or
          depois in ["polegada", "pol"]:
         if antes == "aro": novas.add(@["aro", n])
         novas.add(@[n, "polegada"])
@@ -542,10 +801,13 @@ proc frasesEspecificas(consulta: string): seq[seq[string]] =
       # provar especificidade em frase qualquer: fora (limite).
     elif toks.len >= 2 and toks.anyIt(it.anyIt(it.isDigit)):
       # "2.4", "1.0", "rx-6600": a frase inteira e o termo.
-      novas.add(toks)
+      # "5.000 reais" e quantidade com separador de milhar: fora.
+      if por(i + 1) notin unidadesQuantidade:
+        novas.add(toks)
     elif toks.len == 1 and toks[0].anyIt(it.isDigit) and
          toks[0].anyIt(it.isAlphaAscii):
-      novas.add(toks)  # "29er", "rx6600", "a320"
+      if not ehQuantidadeColada(toks[0]):
+        novas.add(toks)  # "29er", "rx6600", "a320"; "300g" nao
     for frase in novas:
       if frase notin result: result.add(frase)
 
@@ -767,7 +1029,7 @@ proc filtrarFontesCobertura*(fontes: seq[Fonte],
   ## seguem lenientes (filtrarFontesIrrelevantes): la a fonte e
   ## evidencia p/ auditor, nao parametrizacao do pedido.
   let termos = termosRelevancia(consulta)
-  if termos.len == 0: return fontes
+  if termos.len == 0: return dedupeFontesDominio(fontes, consulta)
   for f in fontes:
     if f.relevanteParaEscopo(termos, consulta): result.add(f)
   # Pedido de 1 termo com letra e ambiguo ("Uno 94": carro ou jogo
@@ -790,6 +1052,8 @@ proc filtrarFontesCobertura*(fontes: seq[Fonte],
         if not f.ehWikipedia and f.mencionaEspecifico(consulta) and
            assunto in tokensRelevancia(f.titulo):
           result.add(f)
+  # Mesmo dominio nao repete nas referencias (ciclo 54).
+  result = dedupeFontesDominio(result, consulta)
 
 proc escolherTituloWiki*(consulta: string,
                          candidatos: seq[(string, string)]): string =
@@ -804,13 +1068,28 @@ proc escolherTituloWiki*(consulta: string,
   let termos = termosRelevancia(consulta)
   if termos.len == 0:
     return if candidatos.len > 0: candidatos[0][0] else: ""
-  let minimo = if termosComLetra(termos) >= 2: 2 else: 1
+  # Cobertura e do assunto: generico ("plano") e numero ("40")
+  # nao contam, e termo obrigatorio ("betta") tem que aparecer
+  # no titulo/snippet -- "AquaRio" nao vence "Betta" (ciclo 54).
+  let assunto = termosAssunto(termos)
+  let minimo = if (if assunto.len > 0: assunto.len
+                   else: termosComLetra(termos)) >= 2: 2 else: 1
   var melhorCobertura = 0
   for (titulo, snippet) in candidatos:
-    let a = Fonte(titulo: titulo, trecho: snippet).acertos(termos)
-    if a.titulo >= 1 and a.letras >= minimo and
-       a.letras > melhorCobertura:
-      melhorCobertura = a.letras
+    let cand = Fonte(titulo: titulo, trecho: snippet)
+    if not cand.casaObrigatorios(consulta): continue
+    let a = cand.acertos(termos)
+    let cobertura = if assunto.len > 0: a.assunto else: a.letras
+    let tituloOk = if assunto.len > 0: a.tituloAssunto >= 1
+                   else: a.titulo >= 1
+    # Titulo com o termo obrigatorio ("Betta") cobre o assunto
+    # mesmo com snippet de 1 termo so.
+    let obrigatorioNoTitulo = termosObrigatorios(consulta).anyIt(
+      it in tokensRelevancia(titulo))
+    if tituloOk and (cobertura >= minimo or
+                     (obrigatorioNoTitulo and cobertura >= 1)) and
+       cobertura > melhorCobertura:
+      melhorCobertura = cobertura
       result = titulo
 
 proc prePreencherEscopo*(documento: string, fontes: seq[Fonte],
@@ -837,6 +1116,8 @@ proc prePreencherEscopo*(documento: string, fontes: seq[Fonte],
   var doAssunto: seq[Fonte] = @[]
   for f in fontes:
     if f.relevanteParaEscopo(termos, consulta): doAssunto.add(f)
+  # Uma fonte por dominio no ESCOPO, a melhor dela (ciclo 54).
+  doAssunto = dedupeFontesDominio(doAssunto, consulta)
   let especificos = termosEspecificos(consulta)
   var especificas: seq[Fonte] = @[]
   for f in doAssunto:
@@ -877,18 +1158,25 @@ proc prePreencherEscopo*(documento: string, fontes: seq[Fonte],
     # lista de paises por PPC (cobre lista+compra) e escondia as
     # fontes boas do assunto. Cobrindo menos, quem abre o ESCOPO
     # e a maior cobertura (teto 3 fatos).
+    # Cobertura do assunto + titulo do assunto (sem o bonus de
+    # Wikipedia): app de lista de compras (titulo cobre os 2
+    # termos) vence artigo de lista de paises (titulo cobre 1).
+    proc cobertura(f: Fonte): int =
+      let a = f.acertos(termos)
+      a.assunto * 10 + a.tituloAssunto * 5 + a.letras
     var melhorWiki, melhorOutra = -1
     for f in doAssunto:
-      let letras = f.acertos(termos).letras
-      if f.ehWikipedia: melhorWiki = max(melhorWiki, letras)
-      else: melhorOutra = max(melhorOutra, letras)
+      if f.ehWikipedia:
+        melhorWiki = max(melhorWiki, f.cobertura)
+      else:
+        melhorOutra = max(melhorOutra, f.cobertura)
     if melhorWiki >= melhorOutra:
       for f in doAssunto:
         if f.ehWikipedia: escolhidas.add(f)
     if escolhidas.len == 0:
       var ordenadas = doAssunto
       ordenadas.sort(proc(a, b: Fonte): int =
-        cmp(b.acertos(termos).letras, a.acertos(termos).letras))
+        cmp(b.cobertura, a.cobertura))
       escolhidas = ordenadas[0 ..< min(3, ordenadas.len)]
   var fatos = ""
   for f in escolhidas:
@@ -924,19 +1212,60 @@ proc anexarFontesReferencia*(documento, consulta: string,
     linhaReferencia("Numero vindo de fonte so entra citando a URL dela; " &
       "o que nenhuma fonte disser continua <...> ou pergunta -- nao " &
       "invente requisito.")
-  for linha in formatarMarkdown(consulta, fontes).splitLines():
+  # Mesmo dominio nao repete na lista de referencias (ciclo 54).
+  for linha in formatarMarkdown(consulta,
+      dedupeFontesDominio(fontes, consulta)).splitLines():
     if linha.strip().len > 0:
       result.add(linhaReferencia(linha.strip()))
 
+proc escolherFonteLeve*(fontes: seq[Fonte],
+                        consulta: string): seq[Fonte] =
+  ## A unica fonte do rigor leve: relevante p/ o ESCOPO, sem
+  ## repetir dominio, a melhor pontuada. Vazia sem fonte do
+  ## assunto (o leve sai so com as 5 partes, sem fato errado).
+  let termos = termosRelevancia(consulta)
+  var candidatas: seq[Fonte] = @[]
+  for f in fontes:
+    if f.relevanteParaEscopo(termos, consulta): candidatas.add(f)
+  candidatas = dedupeFontesDominio(candidatas, consulta)
+  if candidatas.len == 0: return @[]
+  var melhor = candidatas[0]
+  for f in candidatas[1 .. ^1]:
+    if f.pontuarFonte(termos, consulta) >
+       melhor.pontuarFonte(termos, consulta):
+      melhor = f
+  @[melhor]
 
+proc comFontesReferenciaLeve*(documento, consulta: string,
+                              fontes: seq[Fonte]): string =
+  ## Rigor leve curto de verdade (ciclo 54): molde de 5 partes +
+  ## no maximo 1 fato citado curto (1 linha com o prefixo
+  ## ignorado pelo avaliador), sem secao ESCOPO nova e sem a
+  ## lista completa de referencias -- antes o leve com pesquisa
+  ## saia com 53 linhas, maior que o molde completo sem fonte.
+  let escolhida = escolherFonteLeve(fontes, consulta)
+  if escolhida.len == 0: return documento
+  let f = escolhida[0]
+  var fato = fatoDoEscopo(f, consulta)
+  if fato.len > 180:
+    var fim = ajustarFimRuna(fato, 177)
+    let espaco = fato.rfind(' ', 0, fim - 1)
+    if espaco > 90: fim = espaco
+    fato = fato[0 ..< fim].strip() & "..."
+  result = documento
+  if not result.endsWith("\n"): result.add("\n")
+  result.add(linhaReferencia(fato & " [" & f.titulo & "] " & f.url))
 
 proc comFontesReferencia*(documento, consulta: string,
-                          fontes: seq[Fonte]): string =
+                          fontes: seq[Fonte],
+                          leve = false): string =
   ## Composicao do prompt/refine --pesquisa: fato citado no ESCOPO
   ## + referencias no fim, tudo com o prefixo ignorado pelo
   ## avaliador (nota/metricas/placeholders nao mudam). Sem fonte,
-  ## documento intacto.
+  ## documento intacto. `leve=true` (rigor leve): so 1 fato curto,
+  ## sem ESCOPO nem lista de referencias (ciclo 54).
   if fontes.len == 0: return documento
+  if leve: return comFontesReferenciaLeve(documento, consulta, fontes)
   anexarFontesReferencia(
     prePreencherEscopo(documento, fontes, consulta), consulta, fontes)
 
@@ -1066,14 +1395,25 @@ proc subconsultasWiki*(termos: seq[string]): seq[seq[string]] =
   ## (jogo eletronico)". Parcial so com 2+ termos e cobertura
   ## titulo+snippet da subconsulta (escolherTituloWiki): artigo
   ## de outro assunto continua barrado. Teto de 5 tentativas.
+  ## Parcial que descarta o termo obrigatorio nao entra: "plano
+  ## aquario 40 litros betta" nao vira "plano aquario 40 litros"
+  ## (era assim que o betta sumia e entrava aquario generico,
+  ## ciclo 54); a parcial que tira o generico "plano" continua.
   if termos.len == 0: return @[]
+  let obrigatorios = termosObrigatorios(termos.join(" "))
+  proc mantemObrigatorios(sub: seq[string]): bool =
+    let toks = tokensRelevancia(sub.join(" "))
+    obrigatorios.len == 0 or obrigatorios.anyIt(it in toks)
   result = @[termos]
+  var parciais: seq[seq[string]] = @[]
   if termos.len >= 3:
-    result.add(termos[0 ..< termos.len - 1])
-    result.add(termos[1 .. ^1])
+    parciais.add(termos[0 ..< termos.len - 1])
+    parciais.add(termos[1 .. ^1])
   if termos.len >= 4:
-    result.add(termos[0 ..< 2])
-    result.add(termos[termos.len - 2 .. ^1])
+    parciais.add(termos[0 ..< 2])
+    parciais.add(termos[termos.len - 2 .. ^1])
+  for sub in parciais:
+    if sub.mantemObrigatorios: result.add(sub)
 
 proc fonteWikipedia*(consulta: string,
                       prazo = agoraMonotonico() + TetoPesquisaSegundos.float): seq[Fonte] =
@@ -1107,16 +1447,23 @@ proc fonteWikipedia*(consulta: string,
       if achada.len == 0: continue
       if principal.len > 0 and
          principal notin tokensRelevancia(
-           achada[0].titulo & " " & achada[0].trecho):
+           achada[0].titulo & " " & achada[0].trecho) and
+         not termosObrigatorios(consulta).anyIt(
+           it in tokensRelevancia(achada[0].titulo)):
         continue
+      # Termo obrigatorio ("betta") tambem tem que estar no
+      # artigo: aquario generico nao substitui o assunto raro.
+      if not achada[0].casaObrigatorios(consulta): continue
       return achada
     # Ultima tentativa: so o termo principal, titulo tendo que
     # conte-lo ("relogio pomodoro nim" -> "Tecnica pomodoro";
-    # "cobrinha" sozinha nao aceita Trio Nordestino).
+    # "cobrinha" sozinha nao aceita Trio Nordestino). Com termo
+    # obrigatorio, o artigo tambem tem que menciona-lo.
     if principal.len >= 5 and restanteSegundos(prazo) > 0.05:
       let achada = wikiUma(lang, @[principal], prazo)
       if achada.len > 0 and
-         principal in tokensRelevancia(achada[0].titulo):
+         principal in tokensRelevancia(achada[0].titulo) and
+         achada[0].casaObrigatorios(consulta):
         return achada
   @[]
 
@@ -1373,13 +1720,15 @@ proc buscaComplementar(consulta: string, fontes: seq[Fonte],
             else: extras.add(w)  # generica, contexto se nao havia
     except CatchableError:
       falhaRede = true
-  # Wikipedia primeiro, sem duplicar URL+trecho, teto de 3 novas
-  # especificas (+1 generica de contexto): referencia nao incha.
+  # Wikipedia primeiro, sem duplicar URL+trecho nem dominio,
+  # teto de 3 novas especificas (+1 generica de contexto):
+  # referencia nao incha nem repete o mesmo site (ciclo 54).
   var ordenadas: seq[Fonte] = @[]
   for f in extras:
     if f.ehWikipedia and f notin ordenadas: ordenadas.add(f)
   for f in extras:
     if not f.ehWikipedia and f notin ordenadas: ordenadas.add(f)
+  ordenadas = dedupeFontesDominio(ordenadas, consulta)
   var especificas = 0
   for f in ordenadas:
     if f.mencionaEspecifico(consulta):
@@ -1423,6 +1772,8 @@ proc comBuscaComplementar(fontes: seq[Fonte], consulta: string,
              result.fontes[achou].trecho & " " else: "") & extra.trecho
         result.mudou = true
     elif novas < 3 and extra.relevanteParaEscopo(termos, consulta) and
+         dominioFonte(extra.url) notin
+           result.fontes.mapIt(dominioFonte(it.url)) and
          (extra.mencionaEspecifico(consulta) or
           (extra.ehWikipedia and
            not result.fontes.anyIt(it.ehWikipedia))):
