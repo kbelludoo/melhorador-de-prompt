@@ -17,14 +17,27 @@ type
   ResultadoMelhorar* = object
     pedido*: string
     consulta*: string
+    rigor*: string        ## leve | padrao | autonomo (ciclo 53)
     molde*: string
     fontes*: seq[Fonte]
     aviso*: string        ## "" quando houve fonte do assunto
     dicas*: seq[DicaMetrica]
     avaliacao*: AvaliacaoResult
 
-proc templateRefinado*(pedido: string): string =
-  ## Molde do pedido curto (mesmo texto que a CLI sempre gerou).
+proc validarRigor*(rigor: string): string =
+  ## Rigor proporcional ao risco (ciclo 53): leve p/ pedido
+  ## simples e reversivel, padrao e o molde completo de sempre,
+  ## autonomo p/ trabalho sem supervisao (teto e parada). Aceita
+  ## caixa/acento ("Padrao", "autonomo" com acento); outro valor
+  ## e ValueError nomeando a opcao -- nunca cai no padrao calado.
+  result = semAcento(minusculas(rigor.strip()))
+  if result notin ["leve", "padrao", "autonomo"]:
+    raise newException(ValueError,
+      "--rigor deve ser leve, padrao ou autonomo; recebido: '" &
+      rigor & "'")
+
+proc templatePadrao(pedido: string): string =
+  ## Molde completo (mesmo texto que a CLI sempre gerou).
   result = "[VISAO] " & pedido & "\n" & """
 
 PRIORIDADES (nesta ordem, quando entrarem em conflito)
@@ -66,6 +79,55 @@ FIXO x VARIAVEL (para reaproveitar o pedido como molde)
 - Fixo: estrutura, prioridades, metodo de verificacao cega e criterio de parada.
 - Variavel: objeto/produto, referencias, maquina-alvo e metas numericas.
 """
+
+proc templateLeve(pedido: string): string =
+  ## Molde curto p/ pedido simples e reversivel: so as 5 partes
+  ## que decidem (visao, alvo com numero, verificacao, pronto,
+  ## corte). O marcador RIGOR na 1a linha diz ao check p/ avaliar
+  ## por estas secoes, sem punir a ausencia das do molde completo
+  ## (avaliar_prompt.nim); sem marcador, vale o padrao inteiro.
+  result = "RIGOR: leve\n\n[VISAO] " & pedido & "\n" & """
+
+ALVO (P1 - com numero)
+- <metrica com numero e unidade ou comparador; adjetivo nao vale como meta>
+
+VERIFICACAO
+- Caixa-preta: <comando ou teste que prova o ALVO, com codigo de saida esperado>
+
+PRONTO QUANDO
+- A verificacao passar, com 0 defeitos graves e nada acima de menor; se falhar, reportar nao-pronto em vez de repetir sem mudar nada.
+
+CORTE / NAO-OBJETIVOS
+- <o que fica fora deste pedido, em 1 linha>
+"""
+
+proc templateAutonomo(pedido: string): string =
+  ## Molde completo + ORCAMENTO: trabalho autonomo (sem quem
+  ## supervisione no meio) declara teto de rodadas (padrao 3),
+  ## teto de custo/tempo, regra de parada, prioridade em
+  ## conflito e corte antes de comecar -- senao "autonomo" vira
+  ## gastar ate acabar a cota. Marcador na 1a linha: o check
+  ## cobra o ORCAMENTO completo de quem se declara autonomo.
+  let orcamento = """
+
+ORCAMENTO (rigor autonomo - teto e parada)
+- Teto de rodadas: 3 rodadas de correcao/critico (padrao; ajuste o numero antes de comecar, nao durante).
+- Teto de custo/tempo: <custo maximo e tempo maximo, com numero e unidade>
+- Regra de parada: parar ao atingir qualquer teto ou apos 2 rodadas seguidas sem melhorar o pior item; ao parar sem cumprir PRONTO QUANDO, reportar nao-pronto com o pior item e o que falta, sem gastar outra rodada.
+- Prioridade em conflito: vale a ordem de PRIORIDADES; no empate, vence a opcao de menor custo e menor risco, e o corte abaixo nao volta sem decisao de quem pediu.
+- Corte / nao-objetivos: <o que fica fora mesmo se sobrar orcamento, em itens concretos>
+"""
+  result = "RIGOR: autonomo\n\n" & templatePadrao(pedido).replace(
+    "\nFIXO x VARIAVEL", orcamento & "\nFIXO x VARIAVEL")
+
+proc templateRefinado*(pedido: string, rigor = "padrao"): string =
+  ## Molde do pedido curto no rigor pedido. `padrao` (o default)
+  ## e o molde de sempre, byte a byte, sem marcador; leve e
+  ## autonomo levam o marcador RIGOR na 1a linha p/ o check.
+  case validarRigor(rigor)
+  of "leve": templateLeve(pedido)
+  of "autonomo": templateAutonomo(pedido)
+  else: templatePadrao(pedido)
 
 proc dicasTermosVagos*(pedido: string): seq[DicaMetrica] =
   ## Uma dica de metrica por termo vago do pedido (lista unica do
@@ -142,7 +204,8 @@ proc melhorarPedido*(pedido: string, profundo = false,
                      mercado = "en-US", maximo = "5",
                      usarCache = true,
                      timeoutSeg = TetoPesquisaSegundos.float,
-                     pesquisar = true): ResultadoMelhorar =
+                     pesquisar = true,
+                     rigor = "padrao"): ResultadoMelhorar =
   ## Um passo so p/ pedido curto: molde + pesquisa do assunto
   ## (fatos citados no ESCOPO como referencia) + dicas de metrica
   ## dos termos vagos + nota do molde e o que falta preencher.
@@ -151,6 +214,8 @@ proc melhorarPedido*(pedido: string, profundo = false,
   ## UTF-8: ValueError.
   if pedido.strip().len == 0 or validateUtf8(pedido) != -1:
     raise newException(ValueError, "Informe um pedido curto em UTF-8.")
+  # Rigor invalido e erro antes de qualquer rede (igual --nivel).
+  result.rigor = validarRigor(rigor)
   result.pedido = pedido
   result.consulta = consultaDoPedidoCurto(pedido)
   if pesquisar:
@@ -160,7 +225,7 @@ proc melhorarPedido*(pedido: string, profundo = false,
   else:
     result.aviso = "Aviso: pesquisa desligada neste pedido; " &
       "molde gerado sem referencias"
-  result.molde = templateRefinado(pedido)
+  result.molde = templateRefinado(pedido, result.rigor)
   if result.fontes.len > 0:
     result.molde = comFontesReferencia(result.molde, result.consulta,
                                        result.fontes)
@@ -177,6 +242,7 @@ proc melhorarJson*(r: ResultadoMelhorar): JsonNode =
     dicas.add(%*{"termo": termo, "metrica_sugerida": sugestao})
   result = %*{
     "pedido": r.pedido,
+    "rigor": r.rigor,
     "consulta_pesquisa": r.consulta,
     "molde": r.molde,
     "fontes": fontesJson(r.consulta, r.fontes)["fontes"],

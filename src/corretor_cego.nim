@@ -2,17 +2,21 @@
 ##
 ## Comandos (contrato em protocolo/PROTOCOLO-CEGO.md, secao 6):
 ##   prompt "<pedido>" [--out arquivo] [--pesquisa ["<consulta>"]]
-##          [--nivel rapida|profunda]  gera o template; com --pesquisa,
-##          anexa fontes do assunto como referencia (nao requisito)
+##          [--nivel rapida|profunda] [--rigor leve|padrao|autonomo]
+##          gera o template; com --pesquisa, anexa fontes do
+##          assunto como referencia (nao requisito)
 ##   melhorar "<pedido curto>" [--nivel rapida|profunda] [--out arquivo]
 ##          [--mercado en-US] [--max 5] [--sem-cache-fontes]
-##          [--timeout-pesquisa N]
+##          [--timeout-pesquisa N] [--rigor leve|padrao|autonomo]
 ##          um passo so: molde + pesquisa do assunto (fatos citados
 ##          no ESCOPO) + dicas de metrica + nota e o que falta preencher
 ##   check <arquivo> [--json] [--min N] [--pesquisa ["<consulta>"]]
 ##          [--nivel rapida|profunda] [--sem-cache-fontes] [--timeout-pesquisa 45]
-##          pontua um prompt (0-100), exit 1 se reprovar; com
-##          --pesquisa, mostra fontes do assunto sem mudar a nota
+##          pontua um prompt (0-100), exit 1 se reprovar (nota <
+##          min, grave > 0 ou criterio central nao medido: ALVO
+##          sem metrica ancorada ou VERIFICACAO sem como medir);
+##          graves e pior item em destaque; com --pesquisa,
+##          mostra fontes do assunto sem mudar a nota
 ##   refine <arquivo|-> [--out arquivo] [--json]
 ##          [--pesquisa ["<consulta>"]] [--nivel rapida|profunda]
 ##          [--sem-cache-fontes]  refina pedido existente; com
@@ -43,8 +47,10 @@ proc ajuda() =
 Uso:
   corretor-cego prompt "<pedido curto>" [--out pedido-refinado.md]
                        [--pesquisa ["<consulta>"]] [--nivel rapida|profunda]
+                       [--rigor leve|padrao|autonomo]
                        [--mercado en-US] [--max 5] [--sem-cache-fontes] [--timeout-pesquisa 45]
   corretor-cego melhorar "<pedido curto>" [--nivel rapida|profunda]
+                       [--rigor leve|padrao|autonomo]
                        [--out pedido-refinado.md] [--mercado en-US] [--max 5]
                        [--sem-cache-fontes] [--timeout-pesquisa 45]
   corretor-cego check <arquivo|-> [--json] [--min 80] [--explain]
@@ -79,6 +85,19 @@ o terminal. --mercado/--max do melhorar sao os mesmos da pesquisa
 mostra as penalidades fora dos componentes (placeholders,
 conflitos, tamanho): componentes - penalidades = nota.
 
+Rigor (prompt/melhorar, padrao = molde completo de sempre):
+--rigor leve gera molde curto p/ pedido simples e reversivel
+(VISAO, ALVO com numero, VERIFICACAO, PRONTO QUANDO e CORTE/
+NAO-OBJETIVOS em 1 linha); --rigor autonomo gera o molde
+completo + ORCAMENTO (teto de rodadas padrao 3, teto de
+custo/tempo a preencher, parada no teto ou apos 2 rodadas sem
+melhorar o pior item reportando nao-pronto, prioridade em
+conflito e corte explicitos). Leve/autonomo levam marcador
+"RIGOR: ..." na 1a linha: o check avalia o leve so pelas 5
+partes dele (sem punir secao do molde completo ausente) e
+cobra ORCAMENTO completo do autonomo; sem marcador, o check
+e o de sempre. --rigor invalido e erro exit 1, sem molde.
+
 Pesquisa: --timeout-pesquisa e o teto TOTAL de espera de rede em
 segundos (1 a 120, padrao 45; todas as tentativas dividem o teto;
 parede do processo <= teto + 1 s de partida/parse/cache). Consulta
@@ -102,6 +121,15 @@ o --out, sem destruir o arquivo anterior. Duas CLI/web ao mesmo
 tempo no mesmo cache de fontes nao corrompem o cache, e dois
 record na mesma chave gravam um veredito so (trava entre
 processos; --rodadas invalido falha antes de gravar o veredito).
+
+Check: graves em destaque no topo e linha "pior item: <secao>
+(<detalhe>)" apos a nota (a nota nao e so a media); --json traz
+pior_item {nome, detalhe}, graves e criterio_central_medido.
+Criterio central nao medido (ALVO (P1) sem metrica ancorada ou
+VERIFICACAO sem como medir: comando/criterio executavel) reprova
+com exit 1 mesmo com nota >= --min e 0 graves, nomeando o que
+falta. Status com graves > 0 no veredito destaca e sai 1, mesmo
+se o veredito disser APROVADA.
 
 Codigos de saida: 0 ok/aprovado, 1 erro ou reprovado, 2 Gate 0 falhou,
 3 veredito ja existia no cache local (bundle nao precisa re-auditar),
@@ -162,10 +190,11 @@ proc validarComando(comando: string; o: Opcoes) =
   var maxPos = high(int)  # prompt/melhorar/pesquisa juntam o texto
   case comando
   of "prompt":
-    pares = @["out"] & pesquisaPares
+    pares = @["out", "rigor"] & pesquisaPares
     flags = @["pesquisa"] & pesquisaFlags
   of "melhorar":
-    pares = @["out", "nivel", "mercado", "max", "timeout-pesquisa"]
+    pares = @["out", "nivel", "mercado", "max", "timeout-pesquisa",
+              "rigor"]
     flags = pesquisaFlags
   of "check":
     pares = @["min"] & pesquisaPares
@@ -229,14 +258,34 @@ proc inteiroOpcao(o: Opcoes; nome, padrao: string;
     raise newException(ValueError, "--" & nome &
       " deve ficar " & faixa & "; recebido: " & $result)
 
+proc rigorOpcao(o: Opcoes): string =
+  ## --rigor leve|padrao|autonomo (padrao: padrao, molde de
+  ## sempre). Invalido: ValueError nomeando a opcao, antes de
+  ## qualquer rede/molde -- quem chama sai exit 1.
+  validarRigor(o.opt("rigor", "padrao"))
+
 proc imprimirAvaliacao(res: AvaliacaoResult) =
+  # Graves em destaque no topo e pior item logo apos a nota
+  # (ciclo 52): a media nao pode esconder falha grave nem o
+  # ponto mais fraco do pedido.
   echo "Arquivo: ", res.arquivo
+  if res.rigor != "padrao":
+    echo "Rigor: ", res.rigor,
+         (if res.rigor == "leve":
+            " (avaliado pelas 5 partes do molde leve)"
+          else: " (molde completo + ORCAMENTO cobrado)")
+  if res.graves.len > 0:
+    echo "GRAVES (", res.graves.len, ") — reprova mesmo com nota alta:"
+    for g in res.graves: echo "  [GRAVE] ", g
   echo "Nota: ", resumoNota(res)
+  echo "pior item: ", res.piorItemNome, " (", res.piorItemDetalhe, ")"
+  if not res.criterioCentralMedido:
+    echo "criterio central nao medido: ",
+         res.criterioCentralFalta.join("; ")
   echo "Metricas ancoradas: ", res.ancoradas,
        " | Termos vagos: ",
        (if res.termosVagos.len == 0: "nenhum" else: res.termosVagos.join(", "))
   echo "Cache higiene: ", res.cacheAviso
-  for g in res.graves: echo "  [GRAVE] ", g
   for m in res.medios: echo "  [MEDIO] ", m
   for mn in res.menores: echo "  [MENOR] ", mn
 
@@ -255,7 +304,13 @@ proc cmdPrompt(o: Opcoes): int =
     # de UTF-8 e erro exit 1, nao molde com VISAO vazia exit 0.
     escreverErro("Erro: Informe um pedido curto em UTF-8.")
     return 1
-  var texto = templateRefinado(pedido)
+  var rigor: string
+  try:
+    rigor = rigorOpcao(o)
+  except ValueError as e:
+    escreverErro("Erro: " & e.msg)
+    return 1
+  var texto = templateRefinado(pedido, rigor)
   # Pedido curto ("faca um Uno 94"): --pesquisa procura o assunto e
   # anexa as fontes como referencia p/ parametrizar metricas, sem o
   # usuario explicar o que ja existe informacao. Sem valor, a
@@ -339,11 +394,17 @@ proc cmdMelhorar(o: Opcoes): int =
   ## Nao inventa requisito: fato e referencia ignorada pelo
   ## avaliador, metrica e sugestao, placeholder e pergunta.
   ## Sem rede/sem fonte: molde com aviso, exit 0. --nivel/
-  ## --timeout-pesquisa invalido: erro exit 1, sem molde.
+  ## --timeout-pesquisa/--rigor invalido: erro exit 1, sem molde.
   if o.pos.len == 0:
-    escreverErro("Erro: informe o pedido. Uso: corretor-cego melhorar \"<pedido curto>\" [--nivel rapida|profunda] [--out arquivo] [--mercado en-US] [--max 5] [--sem-cache-fontes] [--timeout-pesquisa N]")
+    escreverErro("Erro: informe o pedido. Uso: corretor-cego melhorar \"<pedido curto>\" [--nivel rapida|profunda] [--rigor leve|padrao|autonomo] [--out arquivo] [--mercado en-US] [--max 5] [--sem-cache-fontes] [--timeout-pesquisa N]")
     return 1
   let pedido = o.pos.join(" ")
+  var rigor: string
+  try:
+    rigor = rigorOpcao(o)
+  except ValueError as e:
+    escreverErro("Erro: " & e.msg)
+    return 1
   # Assunto sem verbo nem adjetivo vago ("faca um Uno 94 rapido"
   # pesquisa "Uno 94"; "rapido" vira dica de metrica, nao busca).
   # Nucleo compartilhado com a web (melhorar.nim).
@@ -355,7 +416,7 @@ proc cmdMelhorar(o: Opcoes): int =
     r = melhorarPedido(pedido, profundo, o.opt("mercado", "en-US"),
                        o.opt("max", "5"),
                        usarCache = "sem-cache-fontes" notin o.flags,
-                       timeoutSeg = timeoutSeg)
+                       timeoutSeg = timeoutSeg, rigor = rigor)
   except ValueError as e:
     escreverErro("Erro: " & e.msg)
     return 1
@@ -368,6 +429,12 @@ proc cmdMelhorar(o: Opcoes): int =
   # (listarPlaceholders), iguais as do check --json do molde.
   let faltam = res.placeholdersLista
   var resumo = "\n# Resumo do melhorar (nao faz parte do molde)\n"
+  if r.rigor != "padrao":
+    resumo.add("# Rigor: " & r.rigor &
+      (if r.rigor == "leve":
+         " (molde curto; o check avalia as 5 partes do leve)\n"
+       else:
+         " (molde completo + ORCAMENTO com teto e parada)\n"))
   if fontes.len > 0:
     resumo.add("# Pesquisa: " & $fontes.len &
       " fonte(s) do assunto citadas no ESCOPO como referencia a " &
@@ -432,9 +499,14 @@ proc cmdCheck(o: Opcoes): int =
   else:
     imprimirAvaliacao(res)
   if "explain" in o.flags and "json" notin o.flags:
-    const todas = ["VISAO", "PRIORIDADES", "RESTRICOES (P0)", "ALVO (P1)",
-                   "ESCOPO/CENA", "INTERFACES/CONTROLES", "VERIFICACAO",
-                   "PRONTO QUANDO", "FIXO x VARIAVEL"]
+    let todas = if res.rigor == "leve":
+                  @["VISAO", "ALVO (P1)", "VERIFICACAO",
+                    "PRONTO QUANDO", "CORTE/NAO-OBJETIVOS"]
+                else:
+                  @["VISAO", "PRIORIDADES", "RESTRICOES (P0)",
+                    "ALVO (P1)", "ESCOPO/CENA",
+                    "INTERFACES/CONTROLES", "VERIFICACAO",
+                    "PRONTO QUANDO", "FIXO x VARIAVEL"]
     echo "Secoes:"
     for nome in todas:
       echo "  ", (if nome in res.secoesSemConteudo: "[ ] " else: "[x] "), nome
@@ -452,7 +524,12 @@ proc cmdCheck(o: Opcoes): int =
       echo formatarMarkdown(consulta, fontes)
     else:
       echo aviso
-  if res.nota < minNota or res.graves.len > 0:
+  # Gate (ciclo 52): nota >= min nao basta -- grave > 0 ou
+  # criterio central nao medido (ALVO sem metrica ancorada ou
+  # VERIFICACAO sem como medir) reprova com exit 1, com a falta
+  # nomeada na saida humana e em criterio_central_falta no JSON.
+  if res.nota < minNota or res.graves.len > 0 or
+     not res.criterioCentralMedido:
     return 1
   return 0
 
@@ -609,7 +686,9 @@ proc cmdBundle(o: Opcoes): int =
                 "prefix_bytes": pacote.prefixBytes, "total_bytes": pacote.totalBytes,
                 "evidencia_bytes": pacote.evidenciaBytes,
                 "evidencia_cortados": pacote.evidenciaCortados,
-                "evidencia_max": pacote.evidenciaMax})
+                "evidencia_max": pacote.evidenciaMax,
+                "recado_linhas_removidas": pacote.recadoLinhasRemovidas,
+                "recado_trechos_removidos": pacote.recadoTrechosRemovidos})
     else:
       echo "CACHE_LOCAL_HIT: ", salvo
     return 3
@@ -626,9 +705,14 @@ proc cmdBundle(o: Opcoes): int =
               "total_tokens_est": pacote.totalTokensEst,
               "evidencia_bytes": pacote.evidenciaBytes,
               "evidencia_cortados": pacote.evidenciaCortados,
-              "evidencia_max": pacote.evidenciaMax})
+              "evidencia_max": pacote.evidenciaMax,
+              "recado_linhas_removidas": pacote.recadoLinhasRemovidas,
+              "recado_trechos_removidos": pacote.recadoTrechosRemovidos})
   elif outPath.len > 0:
     echo &"Pacote cego gerado: {outPath} | audit_key={chave} | prefix_bytes={pacote.prefixBytes} (~{pacote.prefixTokensEst} tokens, cache_eligible={pacote.cacheEligible}) | total_bytes={pacote.totalBytes}"
+    if pacote.recadoLinhasRemovidas > 0 or
+       pacote.recadoTrechosRemovidos > 0:
+      escreverErro(&"Aviso: {pacote.recadoLinhasRemovidas} linha(s) de recado/defesa do autor removidas e {pacote.recadoTrechosRemovidos} trecho(s) de defesa excisados (fato numerico preservado); o critico ve so evidencia factual.")
     if pacote.evidenciaCortados > 0:
       escreverErro(&"Aviso: evidencia truncada: cortados {pacote.evidenciaCortados} de {pacote.evidenciaBytes} bytes (limite {pacote.evidenciaMax}); aumente --max-evidencia/--evidencia-max para incluir o fim.")
   else:
@@ -754,6 +838,45 @@ proc cmdNext(o: Opcoes): int =
     " — monte o pacote com: corretor-cego bundle --pedido <pedido> --evidencia <evidencia> --rodada " & $proxima)
   return 0
 
+proc gravesDoVeredito(upper: string): int =
+  ## Numero de graves do veredito: "graves=2", "graves: 2",
+  ## "2 graves", "0 defeitos graves", "1 grave". Sem numero
+  ## junto de GRAVE(S), -1 (desconhecido).
+  result = -1
+  var i = 0
+  while true:
+    let idx = upper.find("GRAVE", i)
+    if idx < 0: break
+    var j = idx + 5
+    if j < upper.len and upper[j] == 'S': inc j
+    while j < upper.len and upper[j] in {' ', '=', ':'}: inc j
+    var n = 0
+    var temDepois = false
+    while j < upper.len and upper[j] in Digits:
+      n = n * 10 + ord(upper[j]) - ord('0')
+      temDepois = true
+      inc j
+    if temDepois: return n
+    var k = idx - 1
+    while k >= 0 and upper[k] == ' ': dec k
+    # "0 defeitos graves": pula a palavra entre numero e graves.
+    if k >= 7 and upper[k - 7 .. k] == "DEFEITOS":
+      k -= 8
+      while k >= 0 and upper[k] == ' ': dec k
+    elif k >= 6 and upper[k - 6 .. k] == "DEFEITO":
+      k -= 7
+      while k >= 0 and upper[k] == ' ': dec k
+    var m = 0
+    var mult = 1
+    var temAntes = false
+    while k >= 0 and upper[k] in Digits:
+      m += (ord(upper[k]) - ord('0')) * mult
+      mult *= 10
+      temAntes = true
+      dec k
+    if temAntes: return m
+    i = idx + 5
+
 proc cmdStatus(o: Opcoes): int =
   let rodadas = o.opt("rodadas", "trabalho" / "rodadas.md")
   let linhas = linhasRodadas(rodadas)
@@ -762,10 +885,16 @@ proc cmdStatus(o: Opcoes): int =
     return 1
   let ultima = linhas[^1]
   let upper = ultima.toUpperAscii()
+  let graves = gravesDoVeredito(upper)
   let reprovada = "REPROVADA" in upper or "REPROVADO" in upper
-  let aprovada = (("APROVADA" in upper or "APROVADO" in upper) and not reprovada) or
-                 ("GRAVES=0" in upper.replace(" ", "") and not reprovada)
+  # Graves > 0 no veredito nunca aprova (ciclo 52), mesmo se o
+  # texto disser APROVADA: antes "APROVADA graves=2" saia exit 0.
+  let aprovada = graves <= 0 and not reprovada and
+    ("APROVADA" in upper or "APROVADO" in upper or graves == 0)
   echo ultima
+  if graves > 0:
+    echo "GRAVES: ", graves,
+         " — veredito com falha grave nao aprova, mesmo dizendo APROVADA"
   echo if aprovada: "STATUS: APROVADA (0 graves, nada acima de menor)"
        else: "STATUS: NAO APROVADA — corrija e rode a proxima rodada"
   return if aprovada: 0 else: 1
