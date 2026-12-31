@@ -675,7 +675,14 @@ proc analyze(raw: string, path = ""): AvaliacaoResult =
   var estrutura = 0
   var secoesSemConteudo: seq[string] = @[]
 
-  let hasVisao = secaoOk(secoes, "visao", if leve: 4 else: 10)
+  # Ciclo 77 (uso real): pedido curto de 2-3 palavras
+  # ("fotografo casamento ensaio", "bolo cenoura") e a
+  # VISAO inteira do leve; exigir 4 palavras unicas
+  # gerava grave falso "leve sem VISAO" no molde que a
+  # propria CLI acabou de gerar e derrubava a nota de
+  # 39 p/ 31 so pelo tamanho do pedido. Leve aceita 2;
+  # 1 palavra ou vazio continua sem conteudo.
+  let hasVisao = secaoOk(secoes, "visao", if leve: 2 else: 10)
   if hasVisao: estrutura += (if leve: 8 else: 5)
   else: secoesSemConteudo.add("VISAO")
 

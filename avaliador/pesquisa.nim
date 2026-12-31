@@ -51,6 +51,17 @@ proc semAcento(s: string): string =
                      ("ô", "o"), ("õ", "o"), ("ú", "u"), ("ç", "c")]:
     result = result.replace(de, para)
 
+proc semAcentoCaixa(s: string): string =
+  ## semAcento preservando caixa ("Uno" continua "Uno").
+  result = s
+  for (de, para) in [("á", "a"), ("à", "a"), ("â", "a"), ("ã", "a"),
+                     ("é", "e"), ("ê", "e"), ("í", "i"), ("ó", "o"),
+                     ("ô", "o"), ("õ", "o"), ("ú", "u"), ("ç", "c"),
+                     ("Á", "A"), ("À", "A"), ("Â", "A"), ("Ã", "A"),
+                     ("É", "E"), ("Ê", "E"), ("Í", "I"), ("Ó", "O"),
+                     ("Ô", "O"), ("Õ", "O"), ("Ú", "U"), ("Ç", "C")]:
+    result = result.replace(de, para)
+
 proc termosConsulta(pedido: string): seq[string] =
   ## Termos do assunto: pedido sem verbo imperativo, stopword pt/en
   ## nem formato de entrega. Vazio = pedido sem assunto pesquisavel.
@@ -71,6 +82,32 @@ proc termosConsulta(pedido: string): seq[string] =
     "atualize", "atualizar", "instale", "instalar", "configure",
     "configurar", "venda", "vender", "alugue", "alugar",
     "contrate", "contratar", "estude", "estudar",
+    # Ciclo 82 (uso real): verbo de servico ficava na
+    # consulta ("consertar geladeira vazamento",
+    # "limpar sofa tecido mancha", "pintar parede
+    # quarto tinta") enquanto comprar/vender/alugar/
+    # instalar ja saiam -- inconsistencia que fazia o
+    # verbo virar termo de cobertura e a fonte certa
+    # (limpeza/pintura/conserto) nao casar. Verbo sai;
+    # quem prova e o objeto (geladeira/sofa/parede).
+    "conserte", "consertar", "limpe", "limpar",
+    "pinte", "pintar", "reforme", "reformar",
+    "troque", "trocar", "lave", "lavar",
+    "cozinhe", "cozinhar", "aprenda", "aprender",
+    "ensine", "ensinar", "reserve", "reservar",
+    "agende", "agendar", "marque", "marcar",
+    "cancele", "cancelar", "pague", "pagar",
+    "envie", "enviar", "entregue", "entregar",
+    "procure", "procurar", "pesquise", "pesquisar",
+    "testar", "publique", "publicar",
+    "poste", "postar", "gravar",
+    "edite", "editar", "desenhe", "desenhar",
+    "fotografe", "fotografar", "filmar",
+    "cante", "cantar", "tocar",
+    "jogue", "jogar", "assista", "assistir",
+    "viaje", "viajar", "dirija", "dirigir",
+    "treine", "treinar", "invista", "investir",
+    "economize", "economizar",
     "make", "create", "build", "implement", "write", "generate",
     "please", "por", "favor", "um", "uma", "uns", "umas", "o", "a",
     "os", "as", "de", "do", "da", "dos", "das", "para", "pra", "com",
@@ -104,7 +141,12 @@ proc termosConsulta(pedido: string): seq[string] =
     let limpa = palavra.strip(chars = {'.', ',', ';', ':', '!', '?',
                                        '"', '\'', '(', ')'})
     if limpa.len > 0 and semAcento(limpa) notin fora:
-      result.add(limpa)
+      # Ciclo 74 (uso real): consulta com acento
+      # ("natacao" com cedilha/til) voltava sem fonte
+      # nos dois mercados; sem acento acha a Wikipedia
+      # pt na hora. A consulta que vai p/ a rede sai
+      # sem acento (caixa preservada: "Uno 94").
+      result.add(semAcentoCaixa(limpa))
 
 proc limparConsulta*(pedido: string): string =
   ## Pedido curto vira consulta do assunto: tira verbo imperativo e
@@ -176,8 +218,31 @@ proc consultaDoPedido*(texto: string): string =
   # "bicicleta aro 29" (lista unica do avaliador, sem duplicar).
   var vagos: seq[string] = @[]
   for t in TermosVagosLista: vagos.add(semAcento(t))
-  palavras = palavras.filterIt(
-    semAcento(it.strip(chars = {'.', ',', ';', ':', '!', '?'})) notin vagos)
+  # Ciclo 97 (uso real): "seguro" substantivo (seguro
+  # de vida/auto/saude/residencial) caia da consulta
+  # como adjetivo vago -- "seguro vida cobertura"
+  # pesquisava "vida cobertura" e voltava sem fonte.
+  # Seguro no inicio seguido de ramo de seguro fica;
+  # adjetivo depois do substantivo ("sistema
+  # seguro", "carro seguro") continua fora.
+  const ramosSeguro = ["vida", "auto", "carro", "moto",
+    "saude", "residencial", "viagem", "celular",
+    "equipamento", "bike", "bicicleta", "casa",
+    "apartamento", "empresa", "pet", "credito"]
+  var filtradas: seq[string] = @[]
+  for i, palavra in palavras:
+    let limpa = semAcento(palavra.strip(
+      chars = {'.', ',', ';', ':', '!', '?'}))
+    let proxima = if i + 1 < palavras.len:
+                    semAcento(palavras[i + 1].strip(
+                      chars = {'.', ',', ';', ':', '!', '?'}))
+                  else: ""
+    if limpa in ["seguro", "seguros"] and i == 0 and
+       proxima in ramosSeguro:
+      filtradas.add(palavra)
+    elif limpa notin vagos:
+      filtradas.add(palavra)
+  palavras = filtradas
   if palavras.len == 0: return ""
   # Teto DEPOIS da limpeza: 10 termos do assunto, nao 10 palavras
   # brutas contando verbo/stopword (ciclo 55, ver acima).
@@ -330,7 +395,9 @@ proc pesquisar*(consulta: string, maximo = 5, mercado = "en-US",
   ## a busca nao retornar itens. Consulta sem assunto: ValueError
   ## antes de tocar a rede.
   exigirAssunto(consulta)
-  let url = "https://www.bing.com/search?q=" & encodeUrl(consulta) &
+  # Ciclo 74: acento na consulta esvaziava o Bing RSS.
+  let url = "https://www.bing.com/search?q=" &
+            encodeUrl(semAcentoCaixa(consulta)) &
             "&format=rss&mkt=" & encodeUrl(mercado)
   parseRss(baixar(url, prazo), maximo)
 
@@ -375,7 +442,8 @@ proc pesquisarDdg*(consulta: string, maximo = 5,
                      TetoPesquisaSegundos.float): seq[Fonte] =
   exigirAssunto(consulta)
   parseDdgLite(baixar("https://lite.duckduckgo.com/lite/?q=" &
-                      encodeUrl(consulta), prazo), maximo)
+                      encodeUrl(semAcentoCaixa(consulta)),
+                      prazo), maximo)
 
 proc formatarMarkdown*(consulta: string, fontes: seq[Fonte]): string =
   result = "## Fontes da internet: " & consulta & "\n\n"
@@ -418,13 +486,59 @@ proc ehWikipedia(f: Fonte): bool =
 proc tokensRelevancia(s: string): seq[string] =
   ## Palavras sem acento/caixa, pontuacao vira separador: casa termo
   ## inteiro ("video" nao casa "videojogo", "aro" nao casa "caro").
-  ## Plural simples cai dos dois lados ("aros" casa "aro").
+  ## Plural cai dos dois lados ("aros" casa "aro"), inclusive o
+  ## irregular do portugues (ciclo 76, uso real): "padaria
+  ## artesanal fermentacao natural" perdia a fonte certa porque
+  ## o trecho dizia "paes artesanais" e "fermentacoes naturais"
+  ## -- artesanai/fermentacoe/naturai nao casavam com o singular
+  ## da consulta e a cobertura caia p/ 1 termo. Regras: -ais->-al
+  ## (artesanais, reais, quais), -eis->-el (moveis, hoteis),
+  ## -oes->-ao (fermentacoes, acoes), -ens->-em (viagens, itens)
+  ## e -res/-zes->-r/-z (flores, vezes). Teto de tamanho evita
+  ## colisao curta: "mais"/"pais"/"leis" ficam como estao (nao
+  ## viram mal/pal/lel); paes/caes sao exatos.
+  proc singular(t: string): string =
+    if t == "paes": return "pao"
+    if t == "caes": return "cao"
+    if t.len >= 5 and t.endsWith("ais"):
+      result = t[0 ..< t.len - 3] & "al"
+    elif t.len >= 6 and t.endsWith("eis"):
+      result = t[0 ..< t.len - 3] & "el"
+    elif t.len >= 6 and t.endsWith("is"):
+      # Ciclo 94: plural -il -> -is (perfis, barris,
+      # civis, juvenis) nao casava com o singular.
+      # Curto fica: mais/pais/tenis/lapis nao mudam.
+      result = t[0 ..< t.len - 2] & "il"
+    elif t.len >= 5 and t.endsWith("oes"):
+      result = t[0 ..< t.len - 3] & "ao"
+    elif t.len >= 5 and t.endsWith("ens"):
+      result = t[0 ..< t.len - 3] & "em"
+    elif t.len >= 5 and (t.endsWith("res") or t.endsWith("zes")):
+      result = t[0 ..< t.len - 2]
+    elif t.len > 3 and t.endsWith("s"):
+      result = t[0 ..< t.len - 1]
+    else:
+      result = t
+    # Ciclo 81 (uso real): profissao no feminino nao
+    # casava com a fonte no masculino/generico --
+    # "entregadora moto bau" so casava bau com anuncio
+    # p/ entregador, "psicologa/medica/engenheira"
+    # idem. Lista exata de profissoes -a -> -o dos dois
+    # lados; palavra comum nao muda (casa != caso,
+    # arquiteta != teto).
+    const profissoes = ["psicologa", "advogada",
+      "professora", "entregadora", "medica", "arquiteta",
+      "engenheira", "fotografa", "maquiadora",
+      "tatuadora", "decoradora", "costureira",
+      "cozinheira", "enfermeira", "confeiteira",
+      "veterinaria", "programadora"]
+    if result in profissoes:
+      result = result[0 ..< result.len - 1] & "o"
   var limpo = ""
   for c in semAcento(s):
     limpo.add(if c.isAlphaNumeric or c.ord >= 128: c else: ' ')
   for t in strutils.splitWhitespace(limpo):
-    result.add(if t.len > 3 and t.endsWith("s"): t[0 ..< t.len - 1]
-               else: t)
+    result.add(singular(t))
 
 proc termosRelevancia(consulta: string): seq[string] =
   for t in tokensRelevancia(limparConsulta(consulta)):
@@ -515,7 +629,601 @@ const TermosGenericosAssunto = ["detalhado", "detalhada", "completo",
   # food truck; quem prova e truck/hamburguer/cardapio.
   # Sem outro termo de assunto, o fallback por letras
   # mantem "food" como assunto da busca.
-  "food"]
+  "food",
+  # Ciclo 65 (uso real): "loja virtual camiseta
+  # personalizada" (leve) voltou sem fonte e a pesquisa
+  # direta trouxe "Loja, Ecuador - Wikipedia" e turismo
+  # em Loja provados so por "loja" -- nome de cidade e
+  # formato de comercio, nao prova loja virtual de
+  # camiseta, e fonte fraca bloqueia a retentativa no
+  # outro mercado (igual "food", ciclo 64). Quem prova
+  # e virtual/camiseta/personalizada. Sem outro termo
+  # de assunto, o fallback por letras mantem "loja".
+  "loja",
+  # Ciclo 66 (uso real): "home office ergonomico
+  # orcamento fechado" (autonomo) voltou sem fonte e a
+  # pesquisa direta trouxe "Home | LinkedIn" (aluguel
+  # em Melbourne) e "The Home Depot" provados so por
+  # "home" -- casa em ingles, contexto igual "casa"
+  # (ciclo 60), nao prova home office ergonomico, e
+  # fonte fraca bloqueia a retentativa (igual loja/
+  # food). Quem prova e office/ergonomico. Sem outro
+  # termo de assunto, o fallback mantem "home".
+  "home",
+  # Ciclo 67 (uso real): "site para barbearia com
+  # agendamento" e "pagina de vendas para ebook de
+  # receitas" voltaram sem fonte; a pesquisa direta
+  # trouxe "Google Sites" e definicao de dicionario
+  # "SITE"/"Pagina" provados so por site/pagina --
+  # formato web (igual aula/episodio), nao prova
+  # barbearia/agendamento nem ebook/receita, e fonte
+  # fraca bloqueia a retentativa. Quem prova e o
+  # assunto depois do formato. Sem outro termo, o
+  # fallback por letras mantem site/pagina.
+  "site", "pagina",
+  # Ciclo 68 (uso real): formato de conteudo provado
+  # sozinho -- "unboxing tenis corrida" trouxe a
+  # definicao "Unboxing - Wikipedia" como fato do
+  # leve (sem tenis/corrida), "tutorial maquiagem
+  # festa junina" trouxe TutorialsPoint de programacao
+  # e "como fazer horta apartamento" trouxe a cidade
+  # de Como (Italia), bloqueando a retentativa.
+  # Formato/pergunta nao prova assunto (igual aula/
+  # episodio/site); quem prova e tenis/maquiagem/
+  # horta. Sem outro termo, fallback mantem o formato.
+  "unboxing", "tutorial", "como",
+  # Ciclo 69 (uso real): "agenda consultas clinica
+  # odontologica" sem fonte, pesquisa trouxe dicionario
+  # "AGENDA" provado so por agenda; "estoque pecas
+  # oficina mecanica" (autonomo) trouxe outlet de
+  # roupa "Estoque" provado por estoque+pecas (roupa),
+  # sem oficina/mecanica. Agenda/estoque/peca sao
+  # gestao generica, nao provam clinica nem oficina;
+  # quem prova e consulta/clinica/odontologica e
+  # oficina/mecanica. Sem outro termo, fallback mantem.
+  "agenda", "estoque", "peca",
+  # Ciclo 70 (uso real): tipo de estabelecimento/
+  # formato provado sozinho -- "escola futebol
+  # criancas" trouxe Escola de Governo, "fabrica
+  # moveis planejados" trouxe Fabrica de piso dos
+  # EUA, "clinica veterinaria banho tosa" trouxe
+  # CLINICA de saude humana e "delivery pizza
+  # artesanal" trouxe DoorDash de Reston provado por
+  # delivery+pizza. Estabelecimento nao prova o ramo
+  # (igual loja, ciclo 65); quem prova e futebol/
+  # movei/veterinaria/pizza artesanal.
+  "escola", "fabrica", "clinica", "delivery",
+  # Ciclo 71 (uso real): idem estabelecimento --
+  # "hotel fazenda familia piscina" trouxe Hotels.com,
+  # "academia crossfit iniciantes" trouxe Academia.edu
+  # (artigos), "farmacia manipulacao veterinaria"
+  # trouxe definicao es de farmacia e "pet shop
+  # delivery racao" trouxe Petco de Highland provado
+  # por pet+shop, sem racao. Quem prova e fazenda/
+  # piscina, crossfit, manipulacao/veterinaria, racao.
+  "hotel", "academia", "farmacia", "pet", "shop",
+  # Ciclo 72 (uso real): formato/ferramenta generica
+  # -- "chatbot atendimento clinica" trouxe Chatbot
+  # App em holandes provado so por chatbot,
+  # "monitoramento cameras seguranca" trouxe definicao
+  # de monitoramento provada por monitoramento+
+  # seguranca (sem camera) e "editor video celular
+  # android" trouxe Clipchamp web provado por editor+
+  # video (sem celular/android). Quem prova e
+  # atendimento, camera, celular/android. "servidor"
+  # fica fora: e o assunto de "servidor http nim".
+  "chatbot", "monitoramento", "seguranca", "editor",
+  "video",
+  # Ciclo 73 (uso real): "filme aventura familia"
+  # sem fonte no padrao; pesquisa trouxe playlist
+  # "Filmes Completos Dublados" provada so por filme,
+  # bloqueando a fonte certa (TechTudo aventura em
+  # familia). Filme e formato de midia (igual video/
+  # episodio); quem prova e aventura/familia.
+  "filme",
+  # Ciclo 78 (uso real): "curso violao iniciante
+  # online" no pt-BR trouxe "Cursos online gratuitos
+  # com certificado" e escola virtual generica
+  # provados por curso+online, sem violao/iniciante;
+  # no en-US, dicionario de espanhol "Curso" provado
+  # so por curso. Curso/treinamento e formato de
+  # ensino (igual aula/escola); quem prova e violao/
+  # iniciante. "online" fica: canal que, junto do
+  # assunto, ainda ajuda (aula piano online, ciclo
+  # 63). Sem outro termo, fallback mantem curso.
+  "curso", "treinamento",
+  # Ciclo 79 (uso real): "fotografia produto loja
+  # virtual" trouxe como fato a definicao espanhola
+  # "Fotografia (Wikipedia es)", sem produto/loja, e
+  # "fotografo casamento ensaio" a definicao es de
+  # fotografo, sem casamento/ensaio -- termo mais
+  # longo virava principal e a Wikipedia casava o
+  # titulo. Fotografia/foto/fotografo e midia/
+  # profissao generica (igual video/filme/editor);
+  # quem prova e produto/casamento/ensaio. Sem outro
+  # termo, fallback mantem fotografia.
+  "fotografia", "foto", "fotografo", "fotografa",
+  # Ciclo 80 (uso real): "jardinagem poda arvore
+  # quintal" trouxe como fato a definicao "Jardinagem
+  # (Wikipedia pt)", sem poda/arvore/quintal, e
+  # "musica casamento banda ao vivo" trouxe YouTube/
+  # Spotify provados so por musica. Jardinagem e
+  # servico/conceito generico e musica e midia (igual
+  # filme/video/fotografia); quem prova e poda/
+  # arvore e casamento/banda. Sem outro termo,
+  # fallback mantem jardinagem/musica.
+  "jardinagem", "musica",
+  # Ciclo 83 (uso real): "uno 94 motor consumo"
+  # trouxe a definicao de economia "Consumo
+  # (Wikipedia pt)" e "gol g5 manutencao preco" a
+  # desambiguacao "Manutencao (Wikipedia pt)", sem
+  # uno/gol/motor -- palavra mais longa virava
+  # principal e a Wikipedia casava o titulo.
+  # Consumo/manutencao e conceito/servico generico
+  # (igual energia/pagamento); quem prova e uno/
+  # motor e gol. Sem outro termo, fallback mantem.
+  "consumo", "manutencao",
+  # Ciclo 84 (uso real): "maquina lavar roupa
+  # frontal" trouxe a definicao de mecanica "Maquina
+  # (Wikipedia pt)", sem roupa/frontal. Maquina e
+  # conceito generico (igual energia/consumo); quem
+  # prova e roupa/frontal. Sem outro termo, fallback
+  # mantem maquina ("maquina de costura" costura
+  # prova, "maquina fotografica" fotografica prova).
+  "maquina",
+  # Ciclo 85 (uso real): "banco dados sqlite backup"
+  # trouxe login de banco financeiro provado so por
+  # banco, "api rest autenticacao token" a definicao
+  # de API e "app lista compras celular" loja de
+  # apps provada so por app. Banco e estabelecimento
+  # (igual loja/clinica), api/app e formato de
+  # software (igual programa/aplicativo, ja generico;
+  # app era o sinonimo que faltava). Quem prova e
+  # dados/sqlite, rest/autenticacao, lista/compras.
+  "banco", "api", "app",
+  # Ciclo 86 (uso real): "faculdade medicina
+  # vestibular nota" trouxe a home de uma faculdade
+  # generica e "universidade federal inscricao
+  # curso" a home da UFRJ provada por universidade+
+  # federal, sem inscricao. Faculdade/universidade
+  # e estabelecimento de ensino (igual escola/
+  # academia); quem prova e medicina/vestibular e
+  # inscricao. Sem outro termo, fallback mantem.
+  "faculdade", "universidade",
+  # Ciclo 87 (uso real): "biblioteca livro
+  # emprestimo horario" trouxe a etimologia es
+  # "Biblioteca (Wikipedia es)", sem livro/
+  # emprestimo, e "teatro peca ingresso horario"
+  # cartaz mexicano provado por teatro+horario, sem
+  # peca/ingresso. Biblioteca/cinema/teatro/museu e
+  # estabelecimento cultural (igual escola/hotel);
+  # quem prova e livro/emprestimo, estreia/ingresso,
+  # peca, exposicao. Horario sozinho nao prova.
+  "biblioteca", "cinema", "teatro", "museu",
+  "horario",
+  # Ciclo 88 (uso real): "padaria pao frances
+  # encomenda" trouxe diretorio de padarias de outra
+  # cidade provado por padaria+horario, sem pao/
+  # encomenda. Padaria/restaurante/mercado/oficina
+  # e estabelecimento (igual loja/hotel/clinica);
+  # quem prova e pao/encomenda, pizza, lista/
+  # compras, freio/pastilha.
+  "padaria", "restaurante", "mercado", "oficina",
+  # Ciclo 89 (uso real): "salao beleza unha cabelo"
+  # trouxe perfil de Instagram provado por salao+
+  # beleza+unha+cabelo com fato de seguidores, sem
+  # servico/preco. Salao/barbearia/otica/lavanderia
+  # e estabelecimento (igual loja/clinica) e beleza
+  # e conceito generico; quem prova e unha/cabelo,
+  # corte/barba, lente/grau, edredom/entrega.
+  "salao", "beleza", "barbearia", "otica",
+  "lavanderia",
+  # Ciclo 90 (uso real): estabelecimento de servico
+  # -aria/-ora provado sozinho/sem fonte do ramo --
+  # imobiliaria, construtora, transportadora,
+  # vidracaria e marcenaria sem fonte do assunto
+  # (casa/aluguel, lancamento/obra, mudanca/frete,
+  # box/espelho, armario/planejado). Igual loja/
+  # clinica/oficina: quem prova e o servico/produto,
+  # nao o tipo de empresa.
+  "imobiliaria", "construtora", "transportadora",
+  "grafica", "serralheria", "vidracaria",
+  "marcenaria", "funilaria",
+  # Ciclo 91 (uso real): "fisioterapeuta joelho dor
+  # exercicio" trouxe a definicao es de
+  # fisioterapeuta, sem joelho/dor. Profissao de
+  # saude e generica (igual fotografo); quem prova
+  # e joelho/dor, canal/dente, exame/sangue,
+  # ansiedade/sessao. Feminino ja cai no masculino
+  # (ciclo 81: medica/psicologa/veterinaria).
+  "fisioterapeuta", "dentista", "medico",
+  "enfermeiro", "nutricionista", "psicologo",
+  "fonoaudiologo", "terapeuta", "veterinario",
+  # Ciclo 92 (uso real): "eletricista quadro
+  # disjuntor fio" trouxe a definicao "Eletricista
+  # (Wikipedia pt)", sem quadro/disjuntor; contador/
+  # arquiteto/engenheiro/professor/mecanico sem
+  # fonte do ramo. Profissao generica (igual saude,
+  # ciclo 91); quem prova e quadro/disjuntor,
+  # imposto/declaracao, planta/terreno, calculo/
+  # viga, matematica/reforco, motor/embreagem.
+  "eletricista", "advogado", "contador",
+  "arquiteto", "engenheiro", "professor",
+  "encanador", "mecanico", "pintor", "marceneiro",
+  "programador", "tatuador", "manicure",
+  "maquiador", "costureiro", "cozinheiro",
+  # Ciclo 93 (uso real): "internet lenta roteador
+  # sinal" trouxe a definicao en de Internet e
+  # "bicicleta freio disco pastilha" a definicao es
+  # de Bicicleta, sem o problema/peca; celular e
+  # computador trouxeram categoria de loja provada
+  # pelo aparelho. Aparelho/rede generico nao prova
+  # o assunto; quem prova e lenta/roteador, freio/
+  # pastilha, tela/quebrada, memoria/disco, aro,
+  # Samsung/Galaxy. Bicicleta fica fora: em
+  # "bicicleta aro 29" ela e o assunto e o aro e o
+  # termo especifico (suite quebrou: Roda de
+  # bicicleta e frase 29 pulgadas cairam).
+  "internet", "celular", "computador",
+  # Ciclo 95 (uso real): "pai filho escola tarefa"
+  # trouxe dicionario de pai provado por pai+filho,
+  # sem escola/tarefa, e "tio viagem praia casa"
+  # hotel chamado Quinta do Tio provado por tio+
+  # viagem. Pessoa/familia e contexto (igual
+  # pessoa/casa); quem prova e escola/tarefa,
+  # amamentacao/leite, aniversario/presente.
+  "pai", "mae", "filho", "filha", "irmao", "irma",
+  "avo", "tio", "tia", "primo", "prima",
+  "namorado", "namorada", "esposa", "marido",
+  "familia", "crianca", "bebe", "idoso", "idosa",
+  "adolescente", "homem", "mulher",
+  # Ciclo 96 (uso real): "praia areia mar onda"
+  # trouxe a cidade de Praia (Cabo Verde), "floresta
+  # arvore animal trilha" Floresta na Sicilia e
+  # "deserto viagem areia duna" a definicao de
+  # deserto, sem o assunto. Lugar e contexto (igual
+  # casa/bairro); quem prova e areia/onda, arvore/
+  # trilha, viagem/duna, piscina/cafe.
+  "praia", "floresta", "deserto", "cidade",
+  "bairro", "rua", "centro", "montanha", "rio",
+  "mar", "campo", "sitio", "fazenda",
+  # Ciclo 98 (uso real): "felicidade proposito
+  # gratidao vida", "memoria cerebro esquecimento
+  # exercicio" e "disciplina habito rotina acordar"
+  # trouxeram definicao de Wikipedia do conceito
+  # abstrato, sem o assunto pratico. Conceito
+  # abstrato generico (igual energia/consumo); quem
+  # prova e proposito/gratidao, esquecimento/
+  # exercicio, habito/rotina.
+  "felicidade", "memoria", "disciplina",
+  # Ciclo 99 (uso real): "casamento festa vestido
+  # buffet", "aniversario festa bolo decoracao" e
+  # "halloween fantasia festa decoracao" trouxeram
+  # definicao de Wikipedia do evento, sem vestido/
+  # bolo/fantasia. Evento generico (igual filme/
+  # episodio); quem prova e vestido/buffet, bolo/
+  # decoracao, fantasia, ensaio, banda.
+  "casamento", "festa", "aniversario", "halloween",
+  "formatura", "batizado", "natal", "carnaval",
+  "pascoa",
+  # Ciclo 100 (uso real): "geografia mapa rio
+  # montanha" e "quimica atomo molecula reacao"
+  # trouxeram definicao da disciplina, sem mapa nem
+  # atomo. Materia escolar generica (igual curso);
+  # quem prova e mapa, atomo, fracao, gramatica,
+  # fotossintese. Portugues/ingles ficam (idioma e
+  # assunto: "ingles conversacao" fonte de ingles
+  # serve).
+  "geografia", "quimica", "matematica", "historia",
+  "biologia", "fisica", "filosofia", "sociologia",
+  "literatura", "redacao", "ciencias",
+  # Ciclo 101 (uso real): "politica eleicao voto
+  # candidato", "economia inflacao juros mercado",
+  # "psicologia ansiedade terapia sessao", "marketing
+  # anuncio cliente venda", "jornalismo noticia
+  # entrevista pauta" trouxeram definicao da area.
+  # Area de conhecimento generica (igual materia);
+  # quem prova e eleicao/voto, inflacao/juros,
+  # ansiedade/terapia, anuncio/cliente, entrevista.
+  "politica", "economia", "direito", "medicina",
+  "engenharia", "arquitetura", "arte", "religiao",
+  "psicologia", "marketing", "administracao",
+  "contabilidade", "jornalismo", "pedagogia",
+  "enfermagem", "publicidade",
+  # Ciclo 102 (uso real): esporte generico (igual
+  # evento); quem prova e cesta/quadra, faixa/
+  # tatame, luva/ringue, prancha/onda. Futebol fica
+  # fora: "escola futebol criancas" so tem futebol
+  # de assunto (ciclo 70) e genericizar reabre a
+  # Escola de Governo. Tenis/corrida/xadrez ficam
+  # (calcado, deslocamento e jogo sao assunto).
+  "basquete", "volei", "judo", "boxe",
+  "golfe", "natacao", "ciclismo", "surf", "skate",
+  "escalada", "mergulho", "pesca",
+  # Ciclo 103 (uso real): "cavalo sela fazenda
+  # pasto", "formiga jardim veneno casa", "elefante
+  # tromba africa manada" (banda mexicana Elefante),
+  # "aranha teia veneno casa" (etimologia) trouxeram
+  # definicao/homonimo do animal, sem sela/veneno/
+  # tromba. Animal generico; quem prova e sela/
+  # pasto, veneno, tromba/manada. Cachorro/gato/
+  # peixe ficam fora: pet e assunto ("dieta
+  # cachorro" ciclo 57, betta ciclo 54).
+  "cavalo", "formiga", "elefante", "aranha",
+  "borboleta", "leao", "tigre", "urso", "lobo",
+  "cobra", "passaro", "galinha", "abelha",
+  # Ciclo 104 (uso real): "planeta orbita telescopio
+  # estrela" trouxe definicao espanhola de planeta;
+  # "neve montanha frio esqui" definicao de neve.
+  # Elemento/natureza generico; quem prova e
+  # orbita/telescopio, esqui, represa/turbina,
+  # extintor, drenagem, terremoto.
+  "planeta", "agua", "fogo", "vento", "chuva",
+  "neve", "terra", "oceano", "sol", "lua",
+  "estrela",
+  # Ciclo 105 (uso real): "estrada asfalto pedagio
+  # viagem" trouxe Estrada, sobrenome de ator
+  # mexicano. Lugar construido generico (igual
+  # praia/cidade, ciclo 96); quem prova e asfalto/
+  # pedagio, travessia/pedestre, voo/mala,
+  # container/guindaste, fachada/andar.
+  "estrada", "ponte", "aeroporto", "porto",
+  "predio", "rodovia", "avenida", "praca",
+  "parque", "estadio",
+  # Ciclo 106 (uso real): "rosa flor jardim buquet"
+  # trouxe Rosa, genero botanico espanhol, sem
+  # jardim/buquet. Cor e adjetivo de contexto
+  # (igual brasileiro, ciclo 62); quem prova e
+  # vestido/tecido, parede/tinta, planta/vaso,
+  # flor/buquet, cabelo/tinta.
+  "vermelho", "azul", "verde", "amarelo", "preto",
+  "branco", "rosa", "roxo", "laranja", "marrom",
+  "cinza",
+  # Ciclo 107 (uso real): "madrugada sono silencio
+  # rua" trouxe Madrugada, banda norueguesa;
+  # "domingo almoco familia casa" trouxe Domingo,
+  # nome espanhol. Tempo e contexto (igual lugar);
+  # quem prova e sono/silencio, almoco, cafe/pao,
+  # churrasco, reuniao/equipe.
+  "manha", "tarde", "noite", "madrugada",
+  "segunda", "terca", "quarta", "quinta", "sexta",
+  "sabado", "domingo", "feriado", "hoje",
+  "amanha", "ontem",
+  # Ciclo 108 (uso real): "primavera flor jardim
+  # polen" trouxe Primavera, software de projetos;
+  # "dezembro natal presente ceia" trouxe Dezembro,
+  # o mes. Estacao/mes e contexto (igual tempo);
+  # quem prova e flor/jardim, presente/ceia,
+  # praia/sorvete, casaco/sopa.
+  "verao", "inverno", "primavera", "outono",
+  "janeiro", "fevereiro", "marco", "abril",
+  "maio", "junho", "julho", "agosto", "setembro",
+  "outubro", "novembro", "dezembro",
+  # Ciclo 109 (uso real): "madeira mesa movel
+  # verniz" trouxe Madeira, ilha turistica;
+  # "cobre fio eletrico condutor" definicao do
+  # elemento. Material e contexto (igual cor);
+  # quem prova e mesa/movel, fio/condutor, anel/
+  # quilate, portao/solda, janela/temperado.
+  "ouro", "prata", "ferro", "madeira", "vidro",
+  "plastico", "papel", "couro", "algodao", "la",
+  "seda", "linho", "cobre", "aluminio", "aco",
+  # Ciclo 110 (uso real): "medo susto panico fuga"
+  # e "coragem desafio risco aventura" trouxeram
+  # definicao de dicionario da emocao, sem panico/
+  # fuga nem desafio/aventura. Emocao generica
+  # (igual felicidade, ciclo 98); quem prova e
+  # namoro/beijo, briga/discussao, riso/diversao,
+  # choro/luto, meditacao/calma.
+  "amor", "odio", "alegria", "tristeza", "medo",
+  "coragem", "paz", "esperanca", "raiva",
+  "saudade", "paixao",
+  # Ciclo 111 (uso real): "pintura tela pincel
+  # tinta" definicao espanhola; "bateria baqueta
+  # caixa prato" Bateria polonesa (pilha); "flauta/
+  # trompete" definicao do instrumento. Arte/
+  # instrumento generico; quem prova e tela/pincel,
+  # baqueta/prato, sopro/melodia, samba/tango.
+  # Piano fica fora: "aula piano online" piano e
+  # assunto (ciclo 62).
+  "danca", "pintura", "escultura", "poesia",
+  "bateria", "flauta", "trompete", "harpa",
+  "guitarra", "violao", "saxofone",
+  # Ciclo 112 (uso real): "hospital paciente medico
+  # leito" trouxe definicao inglesa de hospital,
+  # sem paciente/leito. Instituicao generica (igual
+  # estabelecimento, ciclos 88-90); quem prova e
+  # paciente/leito, missa/altar, carta/selo,
+  # boletim/ocorrencia, juiz/audiencia.
+  "hospital", "igreja", "shopping", "correio",
+  "delegacia", "prefeitura", "camara", "tribunal",
+  "cartorio",
+  # Ciclo 113 (uso real): "salario pagamento mes
+  # trabalho" definicao de salario; "condominio
+  # taxa sindico assembleia" definicao de
+  # condominio. Conceito financeiro generico;
+  # quem prova e pagamento/trabalho, taxa/sindico,
+  # contrato/fiador, radar/velocidade, cambio/
+  # cotacao.
+  "salario", "condominio", "multa",
+  "dinheiro", "preco", "desconto", "promocao",
+  "oferta",
+  # Ciclo 114 (uso real): "telefone antigo
+  # discagem pulso" trouxe app e definicao de
+  # telefone, nada de discagem. Aparelho generico;
+  # quem prova e discagem/pulso, degelo/borracha,
+  # resistencia/temperatura.
+  "telefone", "televisao", "geladeira", "fogao",
+  "microondas", "ventilador", "chuveiro",
+  "lampada", "relogio",
+  # Ciclo 115 (uso real): "carro cambio
+  # automatico tranco" trouxe anuncio de carros
+  # a venda provado so por carro. Veiculo
+  # generico; quem prova e cambio/tranco,
+  # freio/pastilha, vela/ignicao.
+  "carro", "onibus", "caminhao",
+  "aviao", "trem", "navio", "barco", "trator",
+  "helicoptero",
+  # Ciclo 116 (uso real): "comida tempero panela
+  # pressao" trouxe dicionario espanhol provado
+  # so por comida. Refeicao generica; quem prova
+  # e tempero/panela, receita/ingrediente.
+  "comida", "bebida", "lanche", "sobremesa",
+  "refeicao",
+  # Ciclo 117 (uso real): "jogo tabuleiro dado
+  # carta" trouxe portal de jogos online e
+  # personagem chamado Jogo. Lazer generico;
+  # quem prova e tabuleiro/dado/carta, pilha/
+  # controle.
+  "brinquedo", "brincadeira", "diversao",
+  "lazer", "passatempo",
+  # Ciclo 118 (uso real): "viagem mala aeroporto
+  # embarque" trouxe agencia de pacotes provada
+  # so por viagem. Turismo generico; quem prova
+  # e mala/embarque, passaporte/visto.
+  "viagem", "turismo", "passeio", "ferias",
+  "excursao",
+  # Ciclo 119 (uso real): "livro editora capitulo
+  # pagina" trouxe loja de roupa chamada Livro.
+  # Publicacao generica; quem prova e editora/
+  # capitulo, manchete/redacao.
+  "livro", "revista", "jornal", "caderno",
+  "agenda", "diario", "album",
+  # Ciclo 120 (uso real): "cachorro vacina
+  # vermifugo racao" trouxe definicao de cao e
+  # anuncio de cachorros. Animal domestico
+  # generico; quem prova e vacina/vermifugo,
+  # castracao/coleira.
+  "gato",
+  # Ciclo 121 (uso real): "planta poda adubo
+  # vaso" trouxe restaurante e app chamados
+  # Planta. Vegetal generico; quem prova e
+  # poda/adubo, rega/drenagem.
+  "planta", "flor", "arvore", "folha",
+  "semente", "muda",
+  # Ciclo 122 (uso real): "cabelo tintura raiz
+  # descoloracao" trouxe loja e dicionario de
+  # cabelo. Corpo generico; quem prova e
+  # tintura/raiz, protetor/hidratacao.
+  "cabelo", "pele", "rosto", "olho",
+  # Ciclo 123 (uso real): "saude exame sangue
+  # colesterol" trouxe dicionario e definicao
+  # de saude. Conceito generico; quem prova e
+  # exame/colesterol, sintoma/tratamento.
+  "saude", "doenca",
+  # Ciclo 124 (uso real): "movel madeira verniz
+  # lixa" trouxe empresa e comando de programacao
+  # chamados Movel. Mobiliario generico; quem
+  # prova e verniz/lixa, dobradica/parafuso.
+  "movel", "mesa", "cama", "sofa", "armario",
+  # Ciclo 125 (uso real): "panela pressao fogao
+  # receita" trouxe Panela, acucar rapadura em
+  # ingles/espanhol. Utensilio generico; quem
+  # prova e pressao/valvula, receita/tempo.
+  "panela", "frigideira", "chaleira", "bule",
+  "travessa", "assadeira",
+  # Ciclo 126 (uso real): "camisa lavagem tecido
+  # mancha" trouxe lojas de moda provadas so por
+  # roupa. Vestuario generico; quem prova e
+  # lavagem/mancha, tecido/tamanho.
+  "camisa", "calca", "vestido",
+  "sapato", "tenis", "casaco", "saia", "blusa",
+  # Ciclo 127 (uso real): "jardim grama poda
+  # adubo" trouxe prefeitura de Jardim-MS/CE
+  # provada so por jardim. Espaco generico; quem
+  # prova e grama/poda, adubo/rega.
+  "jardim", "quintal", "varanda", "terraco",
+  # Ciclo 128 (uso real): "emprego curriculo
+  # entrevista vaga" trouxe portais de emprego
+  # provados so por emprego/vaga. Trabalho
+  # generico; quem prova e curriculo/entrevista.
+  "emprego", "vaga",
+  # Ciclo 129 (uso real): "escola aula prova
+  # nota" trouxe calculadoras de nota provadas
+  # por prova/nota. Ensino generico; quem prova
+  # e materia/conteudo, turma/horario.
+  "escola", "prova", "nota", "aluno", "turma",
+  # Ciclo 130 (uso real): "desenho lapis papel
+  # sombreamento" trouxe desenho animado provado
+  # so por desenho/papel. Arte generica; quem
+  # prova e lapis/sombreamento, traco/esboco.
+  "desenho", "animacao", "cartum", "quadrinhos",
+  # Ciclo 131 (uso real): "bolo chocolate forno
+  # receita" trouxe Bolo, faca filipina e DJ.
+  # Comida generica; quem prova e chocolate/
+  # receita, massa/forno.
+  "bolo", "pizza", "cafe", "carne", "peixe",
+  "frango", "salada",
+  # Ciclo 132 (uso real): "parede tinta massa
+  # reboco" trouxe Parede, vila em Portugal;
+  # "porta fechadura chave" loja Porta. Casa
+  # generica; quem prova e tinta/reboco,
+  # fechadura/dobradica.
+  "parede", "porta", "janela", "telhado",
+  "piso", "teto",
+  # Ciclo 133 (uso real): "dinheiro banco conta
+  # cartao" trouxe portal financeiro provado por
+  # dinheiro/conta/cartao. Banco generico; quem
+  # prova e tarifa/limite, fatura/vencimento.
+  "conta", "cartao", "credito", "debito",
+  # Ciclo 134 (uso real): "caminhada maratona pace
+  # tenis" trouxe Corrida, tourada em ingles.
+  # Exercicio generico; quem prova e maratona/
+  # pace, treino/distancia.
+  "caminhada", "treino", "academia",
+  "exercicio",
+  # Ciclo 135 (uso real): "rede servidor conexao
+  # latencia" trouxe Rede, discurso em alemao.
+  # Tecnologia generica; quem prova e servidor/
+  # latencia, conexao/ping.
+  "rede", "site", "pagina", "aplicativo",
+  # Ciclo 136 (uso real): "casa quarto sala
+  # cozinha" trouxe CASAS/CASA, siglas em ingles.
+  # Moradia generica; quem prova e quarto/sala,
+  # cozinha/banheiro.
+  "casa", "quarto", "sala", "cozinha",
+  "banheiro", "apartamento",
+  # Ciclo 137 (uso real): "sono insonia
+  # travesseiro quarto" trouxe Sonos, caixas de
+  # som. Descanso generico; quem prova e
+  # insonia/travesseiro, melatonina/rotina.
+  "sono", "descanso", "cansaco", "fadiga",
+  # Ciclo 138 (uso real): "luz lampada
+  # interruptor" trouxe Luz, nome proprio; "som
+  # caixa fone" trouxe SOM, escritorio. Sentido
+  # generico; quem prova e lampada/tomada,
+  # fone/volume.
+  "luz", "som", "imagem", "foto", "video",
+  "audio",
+  # Ciclo 139 (uso real): "tempo relogio
+  # calendario" trouxe Tempo, andamento musical;
+  # "peso balanca quilo" Peso, moeda. Medida
+  # generica; quem prova e relogio/calendario,
+  # balanca/quilo.
+  "tempo", "peso", "medida", "tamanho",
+  "distancia", "altura",
+  # Ciclo 140 (uso real): "cor tinta parede"
+  # trouxe COR, acao/empresa; "forma circulo"
+  # Forma, software. Conceito generico; quem
+  # prova e tinta/pintura, circulo/triangulo.
+  "cor", "forma", "numero", "letra",
+  "palavra", "texto",
+  # Ciclo 141 (uso real): "vida morte nascimento
+  # historia" trouxe Vida, empresa/serie;
+  # "natureza planta animal" Natureza, fundo.
+  # Conceito generico; quem prova e nascimento/
+  # historia, planta/animal.
+  "vida", "natureza", "mundo", "povo",
+  # Ciclo 142 (uso real): "dia noite semana mes"
+  # trouxe Dia, navegador/agencia. Calendario
+  # generico; quem prova e semana/mes, data/
+  # feriado.
+  "dia", "semana", "mes", "ano", "data",
+  # Ciclo 143 (uso real): direcao e contexto,
+  # igual cor/material: "norte" sozinho nao prova
+  # assunto de bussola/mapa. Quem prova e
+  # bussola/mapa, rota/destino.
+  "norte", "sul", "leste", "oeste", "centro"]
   ## Formato/adjetivo do pedido, nao assunto: "plano" casando com
   ## "Plano, Texas" nao prova nada sobre o aquario (ciclo 54) e
   ## "orcamento" casando com o artigo de definicao da Wikipedia
@@ -1577,6 +2285,14 @@ proc fontesDoCacheSePermitido*(caminho: string,
   ## mesmo populado (forca rede); desligada le o cache se valido.
   if usarCache: lerCacheFontes(caminho) else: @[]
 
+proc precisaRetentarOutroMercado*(fontes: seq[Fonte],
+                                  consulta: string): bool =
+  ## Decisao pura da retentativa (ciclo 75): retenta no
+  ## outro mercado se nenhuma fonte cobre o assunto --
+  ## lista vazia ou so fonte fraca de 1 termo. Fonte
+  ## com cobertura nao gasta a segunda busca.
+  filtrarFontesCobertura(fontes, consulta).len == 0
+
 proc buscarFontesBase(consulta: string, maximo: int, mercado: string,
                       profundo: bool, prazo: float): seq[Fonte] =
   ## Busca principal (comportamento dos ciclos anteriores): Bing,
@@ -1590,12 +2306,21 @@ proc buscarFontesBase(consulta: string, maximo: int, mercado: string,
   # no fim e vazio: quem chama avisa, lixo nao vira referencia.
   result = filtrarFontesIrrelevantes(
     pesquisar(consulta, maximo, mercado, prazo), consulta)
-  if result.len == 0 and restanteSegundos(prazo) > 0.05:
+  if precisaRetentarOutroMercado(result, consulta) and
+     restanteSegundos(prazo) > 0.05:
+    # Ciclo 75 (uso real): fonte fraca (passa no filtro
+    # de irrelevantes, falha na cobertura) bloqueava a
+    # retentativa -- "natacao aguas abertas" no en-US
+    # voltava sem fonte embora o pt-BR achasse a
+    # Wikipedia pt. Retenta tambem com cobertura vazia,
+    # somando sem duplicar URL.
     let alternativo = if mercado.toLowerAscii().startsWith("pt"):
                         "en-US" else: "pt-BR"
     try:
-      result = filtrarFontesIrrelevantes(
-        pesquisar(consulta, maximo, alternativo, prazo), consulta)
+      for f in filtrarFontesIrrelevantes(
+          pesquisar(consulta, maximo, alternativo, prazo),
+          consulta):
+        if f.url notin result.mapIt(it.url): result.add(f)
     except CatchableError:
       discard
   if filtrarFontesCobertura(result, consulta).len == 0 and
