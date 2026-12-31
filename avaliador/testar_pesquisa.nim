@@ -337,8 +337,8 @@ suite "pesquisa (parser e formatacao, sem rede)":
       "2000 reais") ==
       "celular Samsung Galaxy A55 256GB 2000 reais"
     check consultaDoPedido(
-      "monte um plano de estudo de matematica para o ENEM em " &
-      "30 dias") == "plano estudo matematica ENEM 30 dias"
+      "monte um plano de estudo de fracoes para o ENEM em " &
+      "30 dias") == "plano estudo fracoes ENEM 30 dias"
     check consultaDoPedido(
       "abra uma barbearia no bairro com investimento de 15000 " &
       "reais e 2 cadeiras") ==
@@ -571,7 +571,7 @@ suite "pesquisa (parser e formatacao, sem rede)":
     # especifico (a55), quantidade nao (2000 reais, 30 dias).
     check termosEspecificos(
       "celular Samsung Galaxy A55 256GB 2000 reais").len > 0
-    check termosEspecificos("plano estudo matematica ENEM 30 dias").len == 0
+    check termosEspecificos("plano estudo fracoes ENEM 30 dias").len == 0
     check termosEspecificos(
       "barbearia bairro investimento 15000 reais 2 cadeiras").len == 0
     let fontesProduto = @[
@@ -1013,7 +1013,7 @@ CORTE / NAO-OBJETIVOS
     # vara+isca+tucunare cobrem o assunto sem comodo nenhum.
     check filtrarFontesCobertura(@[Fonte(
       titulo: "Treino 10km em 50 minutos - 8 Semanas",
-      url: "https://exemplo.invalid/corrida",
+      url: "https://exemplo.invalid/caminhada",
       trecho: "plano de treinamento de 8 semanas para " &
               "corrida de 10km em menos de 50 minutos")],
       "treino corrida 10 km 50 minutos 8 semanas").len == 1
@@ -1331,6 +1331,1840 @@ CORTE / NAO-OBJETIVOS
               "perguntas comuns e treino diario")
     check filtrarFontesCobertura(@[fonteIngles],
                                  ingles).len == 1
+
+  test "ciclo65: loja generica, nao prova loja virtual":
+    # Uso real: "montar loja virtual de camiseta
+    # personalizada" (leve) voltou sem fonte e a pesquisa
+    # direta trouxe "Loja, Ecuador - Wikipedia" e turismo
+    # em Loja, provados so por "loja" -- cidade/formato
+    # de comercio nao prova camiseta personalizada, e
+    # fonte fraca bloqueia a retentativa (igual food).
+    let consulta = "loja virtual camiseta personalizada"
+    let cidade = Fonte(
+      titulo: "Loja, Ecuador - Wikipedia",
+      url: "https://en.wikipedia.org/wiki/Loja,_Ecuador",
+      trecho: "Loja is in the bottom of the broad " &
+              "glacial Cuxibamba valley")
+    let turismo = Fonte(
+      titulo: "THE 15 BEST Things to Do in Loja (2026)",
+      url: "https://exemplo.invalid/loja-turismo",
+      trecho: "best attractions in Loja, Loja Province")
+    check filtrarFontesIrrelevantes(
+      @[cidade, turismo], consulta).len == 0
+    check filtrarFontesCobertura(@[cidade],
+                                 consulta).len == 0
+    let camiseta = Fonte(
+      titulo: "Camiseta personalizada para loja virtual",
+      url: "https://exemplo.invalid/camiseta",
+      trecho: "venda camiseta personalizada na sua " &
+              "loja virtual com estampa sob demanda")
+    check filtrarFontesCobertura(@[camiseta],
+                                 consulta).len == 1
+    # Sem outro termo de assunto, "loja" sozinha segue
+    # assunto da busca (fallback por letras).
+    check filtrarFontesIrrelevantes(@[cidade],
+                                    "loja").len == 1
+
+  test "ciclo66: home generico, nao prova home office":
+    # Uso real: "montar home office ergonomico com
+    # orcamento fechado" (autonomo) voltou sem fonte e
+    # a pesquisa trouxe "Home | LinkedIn" e "The Home
+    # Depot" provados so por "home" (casa em ingles).
+    let consulta = "home office ergonomico orcamento " &
+                   "fechado"
+    let linkedin = Fonte(
+      titulo: "Home | LinkedIn",
+      url: "https://exemplo.invalid/home-linkedin",
+      trecho: "HOME is reinventing how people rent " &
+              "in Melbourne and Sydney")
+    let depot = Fonte(
+      titulo: "The Home Depot - LinkedIn",
+      url: "https://exemplo.invalid/home-depot",
+      trecho: "The Home Depot company page")
+    check filtrarFontesIrrelevantes(
+      @[linkedin, depot], consulta).len == 0
+    check filtrarFontesCobertura(@[linkedin],
+                                 consulta).len == 0
+    let ergonomico = Fonte(
+      titulo: "Home office ergonomico: guia completo",
+      url: "https://exemplo.invalid/home-office",
+      trecho: "monte um home office ergonomico com " &
+              "cadeira e mesa dentro do orcamento")
+    check filtrarFontesCobertura(@[ergonomico],
+                                 consulta).len == 1
+    check filtrarFontesIrrelevantes(@[linkedin],
+                                    "home").len == 1
+
+  test "ciclo67: site/pagina genericos, formato web":
+    # Uso real: "site barbearia agendamento" e "pagina
+    # vendas ebook receitas" sem fonte; pesquisa trouxe
+    # Google Sites e dicionario SITE/Pagina so pelo
+    # formato.
+    let googleSites = Fonte(
+      titulo: "Google Sites: Website Creator",
+      url: "https://exemplo.invalid/google-sites",
+      trecho: "customize site properties such as " &
+              "images, fonts and buttons")
+    check filtrarFontesIrrelevantes(
+      @[googleSites],
+      "site barbearia agendamento").len == 0
+    let dicionario = Fonte(
+      titulo: "Pagina | Spanish to English Translation",
+      url: "https://exemplo.invalid/pagina",
+      trecho: "search millions of Spanish-English " &
+              "example sentences")
+    check filtrarFontesIrrelevantes(
+      @[dicionario],
+      "pagina vendas ebook receitas").len == 0
+    let barbearia = Fonte(
+      titulo: "Site para barbearia com agendamento",
+      url: "https://exemplo.invalid/barbearia-site",
+      trecho: "site de barbearia com agendamento " &
+              "online de horario e servicos")
+    check filtrarFontesCobertura(
+      @[barbearia],
+      "site barbearia agendamento").len == 1
+    let ebook = Fonte(
+      titulo: "Pagina de vendas de ebook de receitas",
+      url: "https://exemplo.invalid/ebook-receitas",
+      trecho: "pagina de vendas do ebook de receitas " &
+              "com depoimentos e preco")
+    check filtrarFontesCobertura(
+      @[ebook], "pagina vendas ebook receitas").len == 1
+    check filtrarFontesIrrelevantes(@[googleSites],
+                                    "site").len == 1
+
+  test "ciclo68: unboxing/tutorial/como genericos":
+    # Uso real: definicao de Unboxing como fato do
+    # tenis, TutorialsPoint p/ maquiagem e cidade de
+    # Como p/ horta, provados so pelo formato.
+    let wikiUnboxing = Fonte(
+      titulo: "Unboxing - Wikipedia",
+      url: "https://en.wikipedia.org/wiki/Unboxing",
+      trecho: "Unboxing is the process of unpacking " &
+              "consumer products on video")
+    check filtrarFontesIrrelevantes(
+      @[wikiUnboxing], "unboxing tenis corrida").len == 0
+    check filtrarFontesCobertura(
+      @[wikiUnboxing], "unboxing tenis corrida").len == 0
+    let tutorialsPoint = Fonte(
+      titulo: "Coding Practice Problems & Tutorials",
+      url: "https://exemplo.invalid/tutorialspoint",
+      trecho: "practice coding problems and tutorials")
+    check filtrarFontesIrrelevantes(
+      @[tutorialsPoint],
+      "tutorial maquiagem festa junina").len == 0
+    let cidadeComo = Fonte(
+      titulo: "Como - Wikipedia",
+      url: "https://en.wikipedia.org/wiki/Como",
+      trecho: "capital of the Province of Como, " &
+              "near Lake Como")
+    check filtrarFontesIrrelevantes(
+      @[cidadeComo],
+      "como fazer horta apartamento pequeno").len == 0
+    let tenis = Fonte(
+      titulo: "Unboxing tenis de corrida novo",
+      url: "https://exemplo.invalid/unboxing-tenis",
+      trecho: "unboxing do tenis de corrida com " &
+              "primeiras impressoes do amortecimento")
+    check filtrarFontesCobertura(
+      @[tenis], "unboxing tenis corrida").len == 1
+    let horta = Fonte(
+      titulo: "Como fazer horta em apartamento",
+      url: "https://exemplo.invalid/horta",
+      trecho: "como fazer horta em apartamento " &
+              "pequeno com vasos e luz natural")
+    check filtrarFontesCobertura(
+      @[horta],
+      "como fazer horta apartamento pequeno").len == 1
+
+  test "ciclo69: agenda/estoque/peca genericos":
+    # Uso real: dicionario AGENDA p/ clinica e outlet
+    # de roupa Estoque p/ oficina mecanica.
+    let dicionario = Fonte(
+      titulo: "AGENDA Definition & Meaning",
+      url: "https://exemplo.invalid/agenda",
+      trecho: "the meaning of agenda is a list of " &
+              "things to be considered")
+    check filtrarFontesIrrelevantes(
+      @[dicionario],
+      "agenda consultas clinica odontologica").len == 0
+    let outlet = Fonte(
+      titulo: "Estoque | Outlet Oficial",
+      url: "https://exemplo.invalid/estoque-outlet",
+      trecho: "na loja online da Estoque voce " &
+              "encontra pecas novas de colecoes passadas")
+    check filtrarFontesIrrelevantes(
+      @[outlet],
+      "estoque pecas oficina mecanica").len == 0
+    check filtrarFontesCobertura(
+      @[outlet],
+      "estoque pecas oficina mecanica").len == 0
+    let clinica = Fonte(
+      titulo: "Agenda de consultas para clinica " &
+              "odontologica",
+      url: "https://exemplo.invalid/clinica",
+      trecho: "agenda de consultas da clinica " &
+              "odontologica com lembrete ao paciente")
+    check filtrarFontesCobertura(
+      @[clinica],
+      "agenda consultas clinica odontologica").len == 1
+    let oficina = Fonte(
+      titulo: "Estoque de pecas para oficina mecanica",
+      url: "https://exemplo.invalid/oficina",
+      trecho: "controle o estoque de pecas da " &
+              "oficina mecanica por giro e custo")
+    check filtrarFontesCobertura(
+      @[oficina],
+      "estoque pecas oficina mecanica").len == 1
+
+  test "ciclo70: escola/fabrica/clinica/delivery":
+    # Uso real: Escola de Governo p/ futebol, Fabrica
+    # de piso p/ moveis, CLINICA humana p/ veterinaria
+    # e DoorDash Reston p/ pizza artesanal.
+    let governo = Fonte(
+      titulo: "ESCOLAGOV - Fundacao Escola de Governo",
+      url: "https://exemplo.invalid/escolagov",
+      trecho: "escola de governo para servidores")
+    check filtrarFontesIrrelevantes(
+      @[governo], "escola futebol criancas").len == 0
+    let piso = Fonte(
+      titulo: "Homepage - Fabrica",
+      url: "https://exemplo.invalid/fabrica-piso",
+      trecho: "Fabrica is a manufacturer of flooring")
+    check filtrarFontesIrrelevantes(
+      @[piso],
+      "fabrica moveis planejados sob medida").len == 0
+    let humana = Fonte(
+      titulo: "CLINICA family health",
+      url: "https://exemplo.invalid/clinica-humana",
+      trecho: "clinica de saude para familias")
+    check filtrarFontesIrrelevantes(
+      @[humana],
+      "clinica veterinaria banho tosa").len == 0
+    let futebol = Fonte(
+      titulo: "Escola de futebol para criancas",
+      url: "https://exemplo.invalid/escola-futebol",
+      trecho: "escola de futebol para criancas de " &
+              "5 a 12 anos com treino semanal")
+    check filtrarFontesCobertura(
+      @[futebol], "escola futebol criancas").len == 1
+    let moveis = Fonte(
+      titulo: "Fabrica de moveis planejados",
+      url: "https://exemplo.invalid/moveis",
+      trecho: "fabrica de moveis planejados sob " &
+              "medida para cozinha e quarto")
+    check filtrarFontesCobertura(
+      @[moveis],
+      "fabrica moveis planejados sob medida").len == 1
+    let vet = Fonte(
+      titulo: "Clinica veterinaria com banho e tosa",
+      url: "https://exemplo.invalid/vet",
+      trecho: "clinica veterinaria com banho e tosa " &
+              "para caes e gatos")
+    check filtrarFontesCobertura(
+      @[vet],
+      "clinica veterinaria banho tosa").len == 1
+
+  test "ciclo71: hotel/academia/farmacia/pet/shop":
+    # Uso real: Hotels.com, Academia.edu, definicao
+    # de farmacia e Petco provados so pelo tipo.
+    let hotels = Fonte(
+      titulo: "Hotels.com - Hotel Reservations",
+      url: "https://exemplo.invalid/hotels",
+      trecho: "compare hotel deals and book hotels")
+    check filtrarFontesIrrelevantes(
+      @[hotels],
+      "hotel fazenda familia piscina").len == 0
+    let academiaEdu = Fonte(
+      titulo: "Academia.edu - Research Papers",
+      url: "https://exemplo.invalid/academia-edu",
+      trecho: "academia platform to share research")
+    check filtrarFontesIrrelevantes(
+      @[academiaEdu],
+      "academia crossfit iniciantes").len == 0
+    let definicao = Fonte(
+      titulo: "Farmacia - Wikipedia",
+      url: "https://es.wikipedia.org/wiki/Farmacia",
+      trecho: "la historia de la farmacia como ciencia")
+    check filtrarFontesIrrelevantes(
+      @[definicao],
+      "farmacia manipulacao veterinaria").len == 0
+    let petco = Fonte(
+      titulo: "Pet Supply Store - Petco",
+      url: "https://exemplo.invalid/petco",
+      trecho: "pet store with grooming and training")
+    check filtrarFontesIrrelevantes(
+      @[petco], "pet shop delivery racao").len == 0
+    let fazenda = Fonte(
+      titulo: "Hotel fazenda com piscina para familia",
+      url: "https://exemplo.invalid/hotel-fazenda",
+      trecho: "hotel fazenda para familia com " &
+              "piscina e passeio a cavalo")
+    check filtrarFontesCobertura(
+      @[fazenda],
+      "hotel fazenda familia piscina").len == 1
+    let crossfit = Fonte(
+      titulo: "Academia de crossfit para iniciantes",
+      url: "https://exemplo.invalid/crossfit",
+      trecho: "academia de crossfit para iniciantes " &
+              "com treino adaptado")
+    check filtrarFontesCobertura(
+      @[crossfit],
+      "academia crossfit iniciantes").len == 1
+    let racao = Fonte(
+      titulo: "Pet shop com delivery de racao",
+      url: "https://exemplo.invalid/pet-racao",
+      trecho: "pet shop com delivery de racao para " &
+              "caes e gatos no mesmo dia")
+    check filtrarFontesCobertura(
+      @[racao], "pet shop delivery racao").len == 1
+
+  test "ciclo72: chatbot/monitoramento/editor/video":
+    # Uso real: Chatbot App holandes, definicao de
+    # monitoramento e Clipchamp web provados so pelo
+    # formato/ferramenta.
+    let app = Fonte(
+      titulo: "Chatbot App - AI Chatbot",
+      url: "https://exemplo.invalid/chatbot-app",
+      trecho: "chatbot app met AI-tools en modellen")
+    check filtrarFontesIrrelevantes(
+      @[app], "chatbot atendimento clinica").len == 0
+    let definicao = Fonte(
+      titulo: "Monitoramento - conceito e definicao",
+      url: "https://exemplo.invalid/monitoramento",
+      trecho: "monitoramento e observacao continua, " &
+              "aplicado em seguranca e saude")
+    check filtrarFontesIrrelevantes(
+      @[definicao],
+      "monitoramento cameras seguranca").len == 0
+    let clipchamp = Fonte(
+      titulo: "Free online video editor - Clipchamp",
+      url: "https://exemplo.invalid/clipchamp",
+      trecho: "create videos with an easy video " &
+              "editor and templates")
+    check filtrarFontesIrrelevantes(
+      @[clipchamp],
+      "editor video celular android").len == 0
+    let atendimento = Fonte(
+      titulo: "Chatbot de atendimento para clinica",
+      url: "https://exemplo.invalid/chatbot-clinica",
+      trecho: "chatbot de atendimento da clinica " &
+              "para agendar consultas")
+    check filtrarFontesCobertura(
+      @[atendimento],
+      "chatbot atendimento clinica").len == 1
+    let cameras = Fonte(
+      titulo: "Monitoramento de cameras de seguranca",
+      url: "https://exemplo.invalid/cameras",
+      trecho: "monitoramento de cameras de " &
+              "seguranca 24 horas com gravacao")
+    check filtrarFontesCobertura(
+      @[cameras],
+      "monitoramento cameras seguranca").len == 1
+    let celular = Fonte(
+      titulo: "Editor de video para celular Android",
+      url: "https://exemplo.invalid/editor-android",
+      trecho: "editor de video no celular android " &
+              "com cortes e legendas")
+    check filtrarFontesCobertura(
+      @[celular],
+      "editor video celular android").len == 1
+
+  test "ciclo73: filme generico, formato de midia":
+    # Uso real: playlist de filmes dublados provada
+    # so por filme p/ "filme aventura familia".
+    let playlist = Fonte(
+      titulo: "Filmes Completos Dublados em Portugues",
+      url: "https://exemplo.invalid/playlist-filmes",
+      trecho: "playlist de filmes dublados, cinema " &
+              "classico e cult")
+    check filtrarFontesIrrelevantes(
+      @[playlist], "filme aventura familia").len == 0
+    let aventura = Fonte(
+      titulo: "12 filmes de aventura para a familia",
+      url: "https://exemplo.invalid/aventura-familia",
+      trecho: "filmes de aventura ideais para " &
+              "assistir com a familia")
+    check filtrarFontesCobertura(
+      @[aventura], "filme aventura familia").len == 1
+    check filtrarFontesIrrelevantes(@[playlist],
+                                    "filme").len == 1
+
+  test "ciclo74: consulta sai sem acento p/ a rede":
+    # Uso real: "natacao em aguas abertas" com acento
+    # voltava sem fonte nos dois mercados; sem acento
+    # acha a Wikipedia pt. Caixa preservada.
+    check limparConsulta("natação em águas abertas") ==
+      "natacao aguas abertas"
+    check limparConsulta("Faça um Uno 94") == "Uno 94"
+    check limparConsulta("coração de mãe") ==
+      "coracao mae"
+
+  test "ciclo75: fonte fraca retenta outro mercado":
+    # Uso real: "natacao aguas abertas" en-US sem
+    # fonte, pt-BR com Wikipedia pt; fonte fraca de
+    # 1 termo bloqueava a retentativa.
+    let consulta = "natacao aguas abertas"
+    check precisaRetentarOutroMercado(@[], consulta)
+    let fraca = Fonte(
+      titulo: "Open water swimming",
+      url: "https://exemplo.invalid/open-water",
+      trecho: "aguas para nadadores")
+    check precisaRetentarOutroMercado(@[fraca], consulta)
+    let certa = Fonte(
+      titulo: "Natacao de aguas abertas - Wikipedia",
+      url: "https://pt.wikipedia.org/wiki/Natacao",
+      trecho: "a natacao de aguas abertas em Portugal")
+    check not precisaRetentarOutroMercado(@[certa],
+                                          consulta)
+    check not precisaRetentarOutroMercado(
+      @[fraca, certa], consulta)
+
+  test "ciclo76: plural irregular casa com o singular":
+    # Uso real: "padaria artesanal fermentacao
+    # natural" perdia a fonte certa ("paes
+    # artesanais", "fermentacoes naturais") porque
+    # so o plural simples caia dos dois lados.
+    let padaria = Fonte(
+      titulo: "Paes artesanais da casa",
+      url: "https://exemplo.invalid/paes-artesanais",
+      trecho: "fermentacoes naturais em padarias " &
+              "de bairro")
+    check filtrarFontesCobertura(
+      @[padaria],
+      "padaria artesanal fermentacao natural").len == 1
+    # -eis->-el, -oes->-ao, -ens->-em, -res/-zes.
+    let moveis = Fonte(
+      titulo: "Moveis planejados para hoteis",
+      url: "https://exemplo.invalid/moveis-hoteis",
+      trecho: "acoes e licoes de viagens, imagens, " &
+              "flores e itens")
+    check filtrarFontesCobertura(
+      @[moveis], "movel planejado hotel").len == 1
+    check filtrarFontesCobertura(
+      @[moveis], "acao licao viagem").len == 1
+    check filtrarFontesCobertura(
+      @[moveis], "imagem flor item").len == 1
+    # Curto nao colide: mais/pais nao viram mal/pal.
+    let colisao = Fonte(
+      titulo: "Mal e pal",
+      url: "https://exemplo.invalid/mal-pal",
+      trecho: "mal pal lel")
+    check filtrarFontesCobertura(
+      @[colisao], "mais pais leis").len == 0
+    # Reais continua generico (dinheiro nao prova
+    # assunto), agora casando com o singular real.
+    let moeda = Fonte(
+      titulo: "Real brasileiro",
+      url: "https://exemplo.invalid/real-moeda",
+      trecho: "o real e a moeda, valores em reais")
+    check filtrarFontesIrrelevantes(
+      @[moeda], "loja roupa reais").len == 0
+
+  test "ciclo78: curso generico, formato de ensino":
+    # Uso real: cursos online genericos provados por
+    # curso+online p/ "curso violao iniciante online",
+    # sem violao/iniciante; dicionario "Curso" idem.
+    let generico = Fonte(
+      titulo: "Cursos online gratuitos com certificado",
+      url: "https://exemplo.invalid/cursos-online",
+      trecho: "cursos online gratuitos de varias areas " &
+              "com certificado")
+    check filtrarFontesCobertura(
+      @[generico],
+      "curso violao iniciante online").len == 0
+    let dicionario = Fonte(
+      titulo: "Curso - traducao espanhol ingles",
+      url: "https://exemplo.invalid/curso-dicionario",
+      trecho: "curso noun, traducoes e exemplos")
+    check filtrarFontesIrrelevantes(
+      @[dicionario],
+      "curso violao iniciante online").len == 0
+    let violao = Fonte(
+      titulo: "Curso de violao para iniciantes online",
+      url: "https://exemplo.invalid/violao-iniciante",
+      trecho: "curso online de violao para quem pega " &
+              "o instrumento pela primeira vez")
+    check filtrarFontesCobertura(
+      @[violao],
+      "curso violao iniciante online").len == 1
+    check filtrarFontesIrrelevantes(@[generico],
+                                    "curso online").len == 1
+
+  test "ciclo79: fotografia generica, midia nao prova assunto":
+    # Uso real: definicao es de fotografia/fotografo
+    # como fato, sem produto nem casamento/ensaio.
+    let definicao = Fonte(
+      titulo: "Fotografia - Wikipedia",
+      url: "https://es.wikipedia.org/wiki/Fotografia",
+      trecho: "la fotografia es el proceso de " &
+              "obtencion de imagenes")
+    check filtrarFontesCobertura(
+      @[definicao],
+      "fotografia produto loja virtual").len == 0
+    check filtrarFontesIrrelevantes(
+      @[definicao],
+      "fotografia produto loja virtual").len == 0
+    let casamento = Fonte(
+      titulo: "Fotografo de casamento e ensaios",
+      url: "https://exemplo.invalid/fotografo-casamento",
+      trecho: "fotografia de casamento com ensaio " &
+              "pre wedding")
+    check filtrarFontesCobertura(
+      @[casamento],
+      "fotografo casamento ensaio").len == 1
+    check filtrarFontesIrrelevantes(@[definicao],
+                                    "fotografia").len == 1
+
+  test "ciclo80: jardinagem e musica genericos":
+    # Uso real: definicao de jardinagem como fato sem
+    # poda/arvore; YouTube provado so por musica.
+    let jardim = Fonte(
+      titulo: "Jardinagem - Wikipedia",
+      url: "https://pt.wikipedia.org/wiki/Jardinagem",
+      trecho: "jardinagem e a atividade de cultivar " &
+              "e manter plantas")
+    check filtrarFontesCobertura(
+      @[jardim],
+      "jardinagem poda arvore quintal").len == 0
+    let poda = Fonte(
+      titulo: "Poda de arvore dentro do quintal",
+      url: "https://exemplo.invalid/poda-arvore",
+      trecho: "como fazer a poda da arvore do " &
+              "quintal com seguranca")
+    check filtrarFontesCobertura(
+      @[poda],
+      "jardinagem poda arvore quintal").len == 1
+    let youtube = Fonte(
+      titulo: "Musica - YouTube",
+      url: "https://exemplo.invalid/youtube-musica",
+      trecho: "musica, podcasts e audiolivros")
+    check filtrarFontesIrrelevantes(
+      @[youtube],
+      "musica casamento banda vivo").len == 0
+    let banda = Fonte(
+      titulo: "Musica para casamento ao vivo",
+      url: "https://exemplo.invalid/banda-casamento",
+      trecho: "banda de musica ao vivo para " &
+              "casamentos")
+    check filtrarFontesCobertura(
+      @[banda],
+      "musica casamento banda vivo").len == 1
+
+  test "ciclo81: profissao feminina casa fonte masculina":
+    # Uso real: entregadora/psicologa/medica nao
+    # casavam com entregador/psicologo/medico da fonte.
+    let entregador = Fonte(
+      titulo: "Bau para entregador de moto",
+      url: "https://exemplo.invalid/bau-entregador",
+      trecho: "bau de moto para entregadores")
+    check filtrarFontesCobertura(
+      @[entregador], "entregadora moto bau").len == 1
+    let psicologo = Fonte(
+      titulo: "Psicologos para ansiedade",
+      url: "https://exemplo.invalid/psicologos",
+      trecho: "psicologo com terapia para ansiedade")
+    check filtrarFontesCobertura(
+      @[psicologo],
+      "psicologa ansiedade terapia").len == 1
+    # Palavra comum nao colide: casa != caso.
+    let caso = Fonte(
+      titulo: "Caso de policia",
+      url: "https://exemplo.invalid/caso",
+      trecho: "o caso e o teto da delegacia")
+    check filtrarFontesCobertura(
+      @[caso], "casa arquiteta reforma").len == 0
+
+  test "ciclo82: verbo de servico sai da consulta":
+    # Uso real: consertar/limpar/pintar ficavam na
+    # consulta; comprar/vender/alugar ja saiam.
+    check limparConsulta(
+      "consertar geladeira vazamento") ==
+      "geladeira vazamento"
+    check limparConsulta("limpar sofa tecido mancha") ==
+      "sofa tecido mancha"
+    check limparConsulta("pintar parede quarto tinta") ==
+      "parede quarto tinta"
+    check limparConsulta("editar video reels instagram") ==
+      "video reels instagram"
+    # Substantivo homonimo fica: teste/grave/toque.
+    check limparConsulta("teste automatizado") ==
+      "teste automatizado"
+    check limparConsulta("erro grave sistema") ==
+      "erro grave sistema"
+
+  test "ciclo83: consumo e manutencao genericos":
+    # Uso real: definicao de economia e desambiguacao
+    # como fato, sem uno/gol/motor.
+    let consumo = Fonte(
+      titulo: "Consumo - Wikipedia",
+      url: "https://pt.wikipedia.org/wiki/Consumo",
+      trecho: "o consumo e uma atividade economica")
+    check filtrarFontesCobertura(
+      @[consumo], "uno 94 motor consumo").len == 0
+    let manutencao = Fonte(
+      titulo: "Manutencao - Wikipedia",
+      url: "https://pt.wikipedia.org/wiki/Manutencao",
+      trecho: "manutencao pode referir-se a " &
+              "engenharia de manutencao")
+    check filtrarFontesCobertura(
+      @[manutencao], "gol g5 manutencao preco").len == 0
+    let ficha = Fonte(
+      titulo: "Fiat Uno 1994 ficha tecnica e consumo",
+      url: "https://exemplo.invalid/uno-1994",
+      trecho: "o motor do Uno 1994 faz 9 km/l, " &
+              "consumo na cidade")
+    check filtrarFontesCobertura(
+      @[ficha], "uno 94 motor consumo").len == 1
+
+  test "ciclo84: maquina generica, conceito nao prova roupa":
+    let definicao = Fonte(
+      titulo: "Maquina - Wikipedia",
+      url: "https://pt.wikipedia.org/wiki/Maquina",
+      trecho: "maquina, ou engenho, em mecanica e " &
+              "tudo aquilo que tem forca")
+    check filtrarFontesCobertura(
+      @[definicao], "maquina roupa frontal").len == 0
+    let frontal = Fonte(
+      titulo: "Maquina de lavar roupa frontal 11kg",
+      url: "https://exemplo.invalid/lava-frontal",
+      trecho: "lava roupa frontal com vapor")
+    check filtrarFontesCobertura(
+      @[frontal], "maquina roupa frontal").len == 1
+    check filtrarFontesIrrelevantes(@[definicao],
+                                    "maquina").len == 1
+
+  test "ciclo85: banco api app genericos":
+    let login = Fonte(
+      titulo: "Mi Banco - Login",
+      url: "https://exemplo.invalid/banco-login",
+      trecho: "acesse sua conta no banco")
+    check filtrarFontesIrrelevantes(
+      @[login], "banco dados sqlite backup").len == 0
+    let sqlite = Fonte(
+      titulo: "Backup de banco de dados SQLite",
+      url: "https://exemplo.invalid/sqlite-backup",
+      trecho: "backup dos dados do sqlite")
+    check filtrarFontesCobertura(
+      @[sqlite], "banco dados sqlite backup").len == 1
+    let definicaoApi = Fonte(
+      titulo: "API - Wikipedia",
+      url: "https://en.wikipedia.org/wiki/API",
+      trecho: "an api is an interface")
+    check filtrarFontesIrrelevantes(
+      @[definicaoApi],
+      "api rest autenticacao token").len == 0
+    let lojaApps = Fonte(
+      titulo: "App Store",
+      url: "https://exemplo.invalid/app-store",
+      trecho: "download apps")
+    check filtrarFontesIrrelevantes(
+      @[lojaApps], "app lista compras celular").len == 0
+
+  test "ciclo86: faculdade e universidade genericas":
+    let home = Fonte(
+      titulo: "Faculdade Generica - EAD e Presencial",
+      url: "https://exemplo.invalid/faculdade",
+      trecho: "graduacao e cursos tecnicos na " &
+              "faculdade")
+    check filtrarFontesIrrelevantes(
+      @[home], "faculdade medicina vestibular").len == 0
+    let ufrj = Fonte(
+      titulo: "Universidade Federal do Rio de Janeiro",
+      url: "https://exemplo.invalid/ufrj",
+      trecho: "pesquisadores da universidade federal")
+    check filtrarFontesCobertura(
+      @[ufrj],
+      "universidade federal inscricao curso").len == 0
+    let inscricao = Fonte(
+      titulo: "Inscricao vestibular medicina",
+      url: "https://exemplo.invalid/inscricao",
+      trecho: "inscricao para o vestibular de " &
+              "medicina")
+    check filtrarFontesCobertura(
+      @[inscricao],
+      "faculdade medicina vestibular").len == 1
+
+  test "ciclo87: biblioteca cinema teatro museu genericos":
+    let etimologia = Fonte(
+      titulo: "Biblioteca - Wikipedia",
+      url: "https://es.wikipedia.org/wiki/Biblioteca",
+      trecho: "la palabra biblioteca proviene del " &
+              "latin bibliotheca")
+    check filtrarFontesIrrelevantes(
+      @[etimologia],
+      "biblioteca livro emprestimo horario").len == 0
+    let cartaz = Fonte(
+      titulo: "Cartelera de Teatro",
+      url: "https://exemplo.invalid/teatro",
+      trecho: "horarios, teatros y recomendaciones")
+    check filtrarFontesCobertura(
+      @[cartaz],
+      "teatro peca ingresso horario").len == 0
+    let emprestimo = Fonte(
+      titulo: "Emprestimo de livros na biblioteca",
+      url: "https://exemplo.invalid/emprestimo",
+      trecho: "emprestimo de livro por 14 dias")
+    check filtrarFontesCobertura(
+      @[emprestimo],
+      "biblioteca livro emprestimo horario").len == 1
+
+  test "ciclo88: padaria restaurante mercado oficina genericos":
+    let diretorio = Fonte(
+      titulo: "Padarias em Itatiba - Abertas Agora",
+      url: "https://exemplo.invalid/padarias",
+      trecho: "padarias com horarios de funcionamento")
+    check filtrarFontesIrrelevantes(
+      @[diretorio],
+      "padaria pao frances encomenda").len == 0
+    let encomenda = Fonte(
+      titulo: "Encomenda de pao frances na padaria",
+      url: "https://exemplo.invalid/pao-encomenda",
+      trecho: "encomenda de pao frances para festa")
+    check filtrarFontesCobertura(
+      @[encomenda],
+      "padaria pao frances encomenda").len == 1
+    let freio = Fonte(
+      titulo: "Troca de pastilha de freio",
+      url: "https://exemplo.invalid/freio",
+      trecho: "oficina troca pastilha e disco de freio")
+    check filtrarFontesCobertura(
+      @[freio], "oficina carro freio pastilha").len == 1
+
+  test "ciclo89: salao beleza barbearia otica lavanderia genericos":
+    let perfil = Fonte(
+      titulo: "Salao de Beleza - Instagram",
+      url: "https://exemplo.invalid/salao-instagram",
+      trecho: "251 seguidores, salao de beleza")
+    check filtrarFontesIrrelevantes(
+      @[perfil], "salao beleza unha cabelo").len == 0
+    let unha = Fonte(
+      titulo: "Unha e cabelo no salao",
+      url: "https://exemplo.invalid/unha-cabelo",
+      trecho: "manicure, unha em gel e corte de cabelo")
+    check filtrarFontesCobertura(
+      @[unha], "salao beleza unha cabelo").len == 1
+    let lente = Fonte(
+      titulo: "Otica com lente de grau",
+      url: "https://exemplo.invalid/otica-lente",
+      trecho: "lentes de grau e armacao")
+    check filtrarFontesCobertura(
+      @[lente], "otica lente grau armacao").len == 1
+
+  test "ciclo90: estabelecimento de servico generico":
+    let home = Fonte(
+      titulo: "Imobiliaria Generica - Imoveis",
+      url: "https://exemplo.invalid/imobiliaria",
+      trecho: "a imobiliaria vende e aluga imoveis")
+    check filtrarFontesIrrelevantes(
+      @[home], "imobiliaria casa aluguel bairro").len == 0
+    let aluguel = Fonte(
+      titulo: "Casa para aluguel no bairro",
+      url: "https://exemplo.invalid/casa-aluguel",
+      trecho: "casa de aluguel no bairro centro")
+    check filtrarFontesCobertura(
+      @[aluguel],
+      "imobiliaria casa aluguel bairro").len == 1
+    let cartao = Fonte(
+      titulo: "Cartao de visita impressao grafica",
+      url: "https://exemplo.invalid/cartao",
+      trecho: "impressao de cartao de visita")
+    check filtrarFontesCobertura(
+      @[cartao],
+      "grafica cartao visita impressao").len == 1
+
+  test "ciclo91: profissao de saude generica":
+    let definicao = Fonte(
+      titulo: "Fisioterapeuta - Wikipedia",
+      url: "https://es.wikipedia.org/wiki/Fisioterapeuta",
+      trecho: "un fisioterapeuta es un profesional " &
+              "de la salud")
+    check filtrarFontesIrrelevantes(
+      @[definicao],
+      "fisioterapeuta joelho dor exercicio").len == 0
+    let joelho = Fonte(
+      titulo: "Exercicio para dor no joelho",
+      url: "https://exemplo.invalid/joelho",
+      trecho: "fisioterapeuta indica exercicio " &
+              "para dor no joelho")
+    check filtrarFontesCobertura(
+      @[joelho],
+      "fisioterapeuta joelho dor exercicio").len == 1
+    # Feminino cai no generico masculino (ciclo 81).
+    check filtrarFontesIrrelevantes(
+      @[Fonte(titulo: "Medica - perfil",
+              url: "https://exemplo.invalid/medica",
+              trecho: "medica pediatra")],
+      "medica exame sangue bebe").len == 0
+
+  test "ciclo92: profissao generica, definicao nao prova ramo":
+    let definicao = Fonte(
+      titulo: "Eletricista - Wikipedia",
+      url: "https://pt.wikipedia.org/wiki/Eletricista",
+      trecho: "eletricista e o profissional de " &
+              "instalacoes eletricas")
+    check filtrarFontesIrrelevantes(
+      @[definicao],
+      "eletricista quadro disjuntor fio").len == 0
+    let quadro = Fonte(
+      titulo: "Quadro de disjuntores e fiacao",
+      url: "https://exemplo.invalid/quadro",
+      trecho: "eletricista troca disjuntor do quadro " &
+              "e o fio")
+    check filtrarFontesCobertura(
+      @[quadro],
+      "eletricista quadro disjuntor fio").len == 1
+
+  test "ciclo93: internet celular computador genericos":
+    let internet = Fonte(
+      titulo: "Internet - Wikipedia",
+      url: "https://en.wikipedia.org/wiki/Internet",
+      trecho: "the internet is a network of networks")
+    check filtrarFontesIrrelevantes(
+      @[internet],
+      "internet lenta roteador sinal").len == 0
+    # Bicicleta nao e generica: aro 29 continua.
+    let aro = Fonte(
+      titulo: "Bicicleta aro 29",
+      url: "https://exemplo.invalid/bike-aro-29",
+      trecho: "rodas de 29 polegadas")
+    check filtrarFontesCobertura(
+      @[aro], "bicicleta aro 29").len == 1
+
+  test "ciclo94: plural -is casa singular -il":
+    let perfis = Fonte(
+      titulo: "Perfis de aluminio para janelas",
+      url: "https://exemplo.invalid/perfis",
+      trecho: "perfis e barris em obras civis")
+    check filtrarFontesCobertura(
+      @[perfis], "perfil aluminio janela").len == 1
+    check filtrarFontesCobertura(
+      @[perfis], "barril obra civil").len == 1
+    # Curto nao colide: tenis/lapis/mais/pais ficam.
+    let colisao = Fonte(
+      titulo: "Tenil e lapil",
+      url: "https://exemplo.invalid/colisao",
+      trecho: "tenil lapil mal pal")
+    check filtrarFontesCobertura(
+      @[colisao], "tenis lapis mais pais").len == 0
+
+  test "ciclo95: pessoa e familia sao contexto":
+    let dicionario = Fonte(
+      titulo: "Pai - Dicionario",
+      url: "https://exemplo.invalid/pai",
+      trecho: "pai e aquele que tem filho")
+    check filtrarFontesIrrelevantes(
+      @[dicionario],
+      "pai filho escola tarefa").len == 0
+    let tarefa = Fonte(
+      titulo: "Tarefa de escola para criancas",
+      url: "https://exemplo.invalid/tarefa-escola",
+      trecho: "tarefa da escola com o filho")
+    check filtrarFontesCobertura(
+      @[tarefa], "pai filho escola tarefa").len == 1
+
+  test "ciclo96: lugar e contexto, nao assunto":
+    let praia = Fonte(
+      titulo: "Praia - Wikipedia",
+      url: "https://en.wikipedia.org/wiki/Praia",
+      trecho: "Praia is the capital of Cape Verde")
+    check filtrarFontesIrrelevantes(
+      @[praia], "praia areia mar onda").len == 0
+    let floresta = Fonte(
+      titulo: "Floresta, Sicily - Wikipedia",
+      url: "https://en.wikipedia.org/wiki/Floresta",
+      trecho: "Floresta was amalgamated into Sicily")
+    check filtrarFontesIrrelevantes(
+      @[floresta],
+      "floresta arvore animal trilha").len == 0
+    let trilha = Fonte(
+      titulo: "Trilha na floresta com cachoeira",
+      url: "https://exemplo.invalid/trilha",
+      trecho: "trilha entre arvores ate a cachoeira")
+    check filtrarFontesCobertura(
+      @[trilha],
+      "floresta arvore trilha cachoeira").len == 1
+
+  test "ciclo97: seguro substantivo fica na consulta":
+    check consultaDoPedido("seguro vida cobertura familia") ==
+      "seguro vida cobertura familia"
+    check consultaDoPedido("seguro auto cobertura roubo") ==
+      "seguro auto cobertura roubo"
+    check consultaDoPedido("seguro residencial casa incendio") ==
+      "seguro residencial casa incendio"
+    # Adjetivo vago continua fora.
+    check consultaDoPedido("sistema seguro login senha") ==
+      "sistema login senha"
+    check consultaDoPedido("carro seguro familia viagem") ==
+      "carro familia viagem"
+
+  test "ciclo98: conceito abstrato generico":
+    let felicidade = Fonte(
+      titulo: "Felicidade - Wikipedia",
+      url: "https://pt.wikipedia.org/wiki/Felicidade",
+      trecho: "a felicidade e um estado de plenitude")
+    check filtrarFontesIrrelevantes(
+      @[felicidade],
+      "felicidade proposito gratidao vida").len == 0
+    let disciplina = Fonte(
+      titulo: "Disciplina - Wikipedia",
+      url: "https://es.wikipedia.org/wiki/Disciplina",
+      trecho: "la disciplina es la observancia de reglas")
+    check filtrarFontesIrrelevantes(
+      @[disciplina],
+      "disciplina habito rotina acordar").len == 0
+    let rotina = Fonte(
+      titulo: "Rotina da manha e habito",
+      url: "https://exemplo.invalid/rotina",
+      trecho: "habito e rotina para acordar cedo")
+    check filtrarFontesCobertura(
+      @[rotina],
+      "disciplina habito rotina acordar").len == 1
+
+  test "ciclo99: evento generico nao prova vestido nem bolo":
+    let casamento = Fonte(
+      titulo: "Casamento - Wikipedia",
+      url: "https://pt.wikipedia.org/wiki/Casamento",
+      trecho: "casamento e a uniao entre conjuges")
+    check filtrarFontesIrrelevantes(
+      @[casamento],
+      "casamento festa vestido buffet").len == 0
+    let aniversario = Fonte(
+      titulo: "Aniversario - Wikipedia",
+      url: "https://pt.wikipedia.org/wiki/Aniversario",
+      trecho: "aniversario e a comemoracao anual")
+    check filtrarFontesIrrelevantes(
+      @[aniversario],
+      "aniversario festa bolo decoracao").len == 0
+    let bolo = Fonte(
+      titulo: "Bolo e decoracao de aniversario",
+      url: "https://exemplo.invalid/bolo",
+      trecho: "bolo com decoracao para a festa")
+    check filtrarFontesCobertura(
+      @[bolo],
+      "aniversario festa bolo decoracao").len == 1
+
+  test "ciclo100: materia escolar generica":
+    let geografia = Fonte(
+      titulo: "Geografia - Wikipedia",
+      url: "https://pt.wikipedia.org/wiki/Geografia",
+      trecho: "a geografia passou por quatro fases")
+    check filtrarFontesIrrelevantes(
+      @[geografia],
+      "geografia mapa rio montanha").len == 0
+    let quimica = Fonte(
+      titulo: "Quimica: que es y ramas",
+      url: "https://exemplo.invalid/quimica",
+      trecho: "la quimica es la ciencia que estudia " &
+              "la materia")
+    check filtrarFontesIrrelevantes(
+      @[quimica],
+      "quimica atomo molecula reacao").len == 0
+    let mapa = Fonte(
+      titulo: "Mapa de rios e montanhas",
+      url: "https://exemplo.invalid/mapa",
+      trecho: "mapa com rio e montanha da regiao")
+    check filtrarFontesCobertura(
+      @[mapa],
+      "geografia mapa rio montanha").len == 1
+
+  test "ciclo101: area de conhecimento generica":
+    let politica = Fonte(
+      titulo: "Politica - Wikipedia",
+      url: "https://pt.wikipedia.org/wiki/Politica",
+      trecho: "a ciencia politica e a atividade dos " &
+              "cidadaos nos assuntos publicos")
+    check filtrarFontesIrrelevantes(
+      @[politica],
+      "politica eleicao voto candidato").len == 0
+    let psicologia = Fonte(
+      titulo: "Psicologia - Wikipedia",
+      url: "https://es.wikipedia.org/wiki/Psicologia",
+      trecho: "la psicologia es una ciencia")
+    check filtrarFontesIrrelevantes(
+      @[psicologia],
+      "psicologia ansiedade terapia sessao").len == 0
+    let terapia = Fonte(
+      titulo: "Terapia para ansiedade",
+      url: "https://exemplo.invalid/terapia",
+      trecho: "sessao de terapia para ansiedade")
+    check filtrarFontesCobertura(
+      @[terapia],
+      "psicologia ansiedade terapia sessao").len == 1
+
+  test "ciclo102: esporte generico nao prova cesta":
+    let basquete = Fonte(
+      titulo: "Basquete - Wikipedia",
+      url: "https://pt.wikipedia.org/wiki/Basquete",
+      trecho: "basquete e um esporte coletivo")
+    check filtrarFontesIrrelevantes(
+      @[basquete],
+      "basquete cesta quadra jogador").len == 0
+    let cesta = Fonte(
+      titulo: "Cesta e quadra de basquete",
+      url: "https://exemplo.invalid/cesta",
+      trecho: "jogador na quadra perto da cesta")
+    check filtrarFontesCobertura(
+      @[cesta],
+      "basquete cesta quadra jogador").len == 1
+
+  test "ciclo103: animal generico nao prova sela":
+    let cavalo = Fonte(
+      titulo: "Cavalo - Wikipedia",
+      url: "https://pt.wikipedia.org/wiki/Cavalo",
+      trecho: "a domesticacao do cavalo ocorreu na " &
+              "Asia central")
+    check filtrarFontesIrrelevantes(
+      @[cavalo],
+      "cavalo sela fazenda pasto").len == 0
+    let elefante = Fonte(
+      titulo: "Elefante (Mexican band) - Wikipedia",
+      url: "https://en.wikipedia.org/wiki/Elefante",
+      trecho: "Elefante is an alternative rock band")
+    check filtrarFontesIrrelevantes(
+      @[elefante],
+      "elefante tromba africa manada").len == 0
+    let sela = Fonte(
+      titulo: "Sela e pasto para cavalo",
+      url: "https://exemplo.invalid/sela",
+      trecho: "sela no pasto da fazenda")
+    check filtrarFontesCobertura(
+      @[sela],
+      "cavalo sela fazenda pasto").len == 1
+
+  test "ciclo104: natureza generica nao prova orbita":
+    let planeta = Fonte(
+      titulo: "Planeta - Wikipedia",
+      url: "https://es.wikipedia.org/wiki/Planeta",
+      trecho: "un planeta es un objeto astronomico")
+    check filtrarFontesIrrelevantes(
+      @[planeta],
+      "planeta orbita telescopio estrela").len == 0
+    let neve = Fonte(
+      titulo: "O que e neve",
+      url: "https://exemplo.invalid/neve",
+      trecho: "a neve e um fenomeno meteorologico")
+    check filtrarFontesIrrelevantes(
+      @[neve],
+      "neve esqui montanha frio").len == 0
+    let esqui = Fonte(
+      titulo: "Esqui na montanha",
+      url: "https://exemplo.invalid/esqui",
+      trecho: "esqui e frio na montanha")
+    check filtrarFontesCobertura(
+      @[esqui],
+      "neve esqui montanha frio").len == 1
+
+  test "ciclo105: lugar construido generico":
+    let estrada = Fonte(
+      titulo: "Estrada - Wikipedia",
+      url: "https://en.wikipedia.org/wiki/Estrada",
+      trecho: "Rafael Estrada, Mexican film actor")
+    check filtrarFontesIrrelevantes(
+      @[estrada],
+      "estrada asfalto pedagio viagem").len == 0
+    let pedagio = Fonte(
+      titulo: "Pedagio e asfalto da estrada",
+      url: "https://exemplo.invalid/pedagio",
+      trecho: "asfalto novo e pedagio na viagem")
+    check filtrarFontesCobertura(
+      @[pedagio],
+      "estrada asfalto pedagio viagem").len == 1
+
+  test "ciclo106: cor e contexto, nao assunto":
+    let rosa = Fonte(
+      titulo: "Rosa - Wikipedia",
+      url: "https://es.wikipedia.org/wiki/Rosa",
+      trecho: "el genero Rosa esta compuesto por " &
+              "plantas arbustivas")
+    check filtrarFontesIrrelevantes(
+      @[rosa],
+      "rosa flor jardim buquet").len == 0
+    let buquet = Fonte(
+      titulo: "Buquet de flor rosa",
+      url: "https://exemplo.invalid/buquet",
+      trecho: "flor para buquet de jardim")
+    check filtrarFontesCobertura(
+      @[buquet],
+      "rosa flor jardim buquet").len == 1
+
+  test "ciclo107: tempo e contexto, nao assunto":
+    let madrugada = Fonte(
+      titulo: "Madrugada (band) - Wikipedia",
+      url: "https://en.wikipedia.org/wiki/Madrugada",
+      trecho: "Madrugada is a Norwegian rock band")
+    check filtrarFontesIrrelevantes(
+      @[madrugada],
+      "madrugada sono silencio rua").len == 0
+    let domingo = Fonte(
+      titulo: "Domingo (name) - Wikipedia",
+      url: "https://en.wikipedia.org/wiki/Domingo",
+      trecho: "Domingo is a Spanish name")
+    check filtrarFontesIrrelevantes(
+      @[domingo],
+      "domingo almoco familia casa").len == 0
+    let almoco = Fonte(
+      titulo: "Almoco de domingo em familia",
+      url: "https://exemplo.invalid/almoco",
+      trecho: "almoco em familia no domingo")
+    check filtrarFontesCobertura(
+      @[almoco],
+      "domingo almoco familia casa").len == 1
+
+  test "ciclo108: estacao e mes sao contexto":
+    let primavera = Fonte(
+      titulo: "Primavera (software) - Wikipedia",
+      url: "https://en.wikipedia.org/wiki/Primavera",
+      trecho: "Primavera is project management " &
+              "software")
+    check filtrarFontesIrrelevantes(
+      @[primavera],
+      "primavera flor jardim polen").len == 0
+    let dezembro = Fonte(
+      titulo: "Dezembro - Wikipedia",
+      url: "https://pt.wikipedia.org/wiki/Dezembro",
+      trecho: "dezembro e o decimo segundo mes")
+    check filtrarFontesIrrelevantes(
+      @[dezembro],
+      "dezembro natal presente ceia").len == 0
+    let jardim = Fonte(
+      titulo: "Flor e jardim na primavera",
+      url: "https://exemplo.invalid/jardim",
+      trecho: "flor com polen no jardim")
+    check filtrarFontesCobertura(
+      @[jardim],
+      "primavera flor jardim polen").len == 1
+
+  test "ciclo109: material e contexto, nao assunto":
+    let madeira = Fonte(
+      titulo: "Madeira - Wikipedia",
+      url: "https://en.wikipedia.org/wiki/Madeira",
+      trecho: "Madeira is a year-round resort for " &
+              "tourists")
+    check filtrarFontesIrrelevantes(
+      @[madeira],
+      "madeira mesa movel verniz").len == 0
+    let cobre = Fonte(
+      titulo: "Cobre - Wikipedia",
+      url: "https://pt.wikipedia.org/wiki/Cobre",
+      trecho: "cobre e um elemento quimico de " &
+              "simbolo Cu")
+    check filtrarFontesIrrelevantes(
+      @[cobre],
+      "cobre fio eletrico condutor").len == 0
+    let mesa = Fonte(
+      titulo: "Mesa e movel de madeira",
+      url: "https://exemplo.invalid/mesa",
+      trecho: "movel com verniz para mesa")
+    check filtrarFontesCobertura(
+      @[mesa],
+      "madeira mesa movel verniz").len == 1
+
+  test "ciclo110: emocao generica nao prova panico":
+    let medo = Fonte(
+      titulo: "Medo: o que e - Significados",
+      url: "https://exemplo.invalid/medo",
+      trecho: "o medo e uma sensacao de alerta")
+    check filtrarFontesIrrelevantes(
+      @[medo],
+      "medo susto panico fuga").len == 0
+    let coragem = Fonte(
+      titulo: "Coragem - Dicio",
+      url: "https://exemplo.invalid/coragem",
+      trecho: "coragem: postura de quem se mantem " &
+              "firme")
+    check filtrarFontesIrrelevantes(
+      @[coragem],
+      "coragem desafio risco aventura").len == 0
+    let panico = Fonte(
+      titulo: "Panico e fuga",
+      url: "https://exemplo.invalid/panico",
+      trecho: "susto e panico com fuga")
+    check filtrarFontesCobertura(
+      @[panico],
+      "medo susto panico fuga").len == 1
+
+  test "ciclo111: arte e instrumento genericos":
+    let pintura = Fonte(
+      titulo: "Pintura - Wikipedia",
+      url: "https://es.wikipedia.org/wiki/Pintura",
+      trecho: "la pintura es una forma de arte")
+    check filtrarFontesIrrelevantes(
+      @[pintura],
+      "pintura tela pincel tinta").len == 0
+    let bateria = Fonte(
+      titulo: "Bateria - Wikipedia",
+      url: "https://pl.wikipedia.org/wiki/Bateria",
+      trecho: "bateria ogniw, zespol elementow")
+    check filtrarFontesIrrelevantes(
+      @[bateria],
+      "bateria baqueta caixa prato").len == 0
+    let tela = Fonte(
+      titulo: "Tela e pincel para pintura",
+      url: "https://exemplo.invalid/tela",
+      trecho: "pincel e tinta na tela")
+    check filtrarFontesCobertura(
+      @[tela],
+      "pintura tela pincel tinta").len == 1
+
+  test "ciclo112: instituicao generica nao prova leito":
+    let hospital = Fonte(
+      titulo: "Hospital - Wikipedia",
+      url: "https://en.wikipedia.org/wiki/Hospital",
+      trecho: "hospitals are distinguished from " &
+              "other medical facilities")
+    check filtrarFontesIrrelevantes(
+      @[hospital],
+      "hospital paciente medico leito").len == 0
+    let leito = Fonte(
+      titulo: "Paciente em leito de hospital",
+      url: "https://exemplo.invalid/leito",
+      trecho: "paciente no leito com medico")
+    check filtrarFontesCobertura(
+      @[leito],
+      "hospital paciente medico leito").len == 1
+
+  test "ciclo113: conceito financeiro generico":
+    let salario = Fonte(
+      titulo: "Salario - Wikipedia",
+      url: "https://pt.wikipedia.org/wiki/Salario",
+      trecho: "o salario e normalmente pago em " &
+              "intervalos fixos")
+    check filtrarFontesIrrelevantes(
+      @[salario],
+      "salario pagamento mes trabalho").len == 0
+    let condominio = Fonte(
+      titulo: "Condominio - Wikipedia",
+      url: "https://pt.wikipedia.org/wiki/Condominio",
+      trecho: "condominio ocorre quando existe " &
+              "dominio de mais de uma pessoa")
+    check filtrarFontesIrrelevantes(
+      @[condominio],
+      "condominio taxa sindico assembleia").len == 0
+    let taxa = Fonte(
+      titulo: "Taxa de condominio e sindico",
+      url: "https://exemplo.invalid/taxa",
+      trecho: "assembleia aprova taxa do sindico")
+    check filtrarFontesCobertura(
+      @[taxa],
+      "condominio taxa sindico assembleia").len == 1
+
+  test "ciclo114: aparelho generico":
+    let telefone = Fonte(
+      titulo: "Telefone - Wikipedia",
+      url: "https://pt.wikipedia.org/wiki/Telefone",
+      trecho: "um telefone e um dispositivo de " &
+              "telecomunicacoes")
+    check filtrarFontesIrrelevantes(
+      @[telefone],
+      "telefone antigo discagem pulso").len == 0
+    let geladeira = Fonte(
+      titulo: "Geladeira - Wikipedia",
+      url: "https://pt.wikipedia.org/wiki/Geladeira",
+      trecho: "a geladeira conserva alimentos " &
+              "em baixa temperatura")
+    check filtrarFontesIrrelevantes(
+      @[geladeira],
+      "geladeira degelo borracha vedacao").len == 0
+    let discagem = Fonte(
+      titulo: "Discagem por pulso em telefone antigo",
+      url: "https://exemplo.invalid/discagem",
+      trecho: "o disco gera pulsos de discagem")
+    check filtrarFontesCobertura(
+      @[discagem],
+      "telefone antigo discagem pulso").len == 1
+
+  test "ciclo115: veiculo generico":
+    let anuncio = Fonte(
+      titulo: "Carros usados e novos a venda",
+      url: "https://exemplo.invalid/carros",
+      trecho: "procurando carros novos ou usados " &
+              "a venda")
+    check filtrarFontesIrrelevantes(
+      @[anuncio],
+      "carro cambio automatico tranco").len == 0
+    let definicao = Fonte(
+      titulo: "Aviao - Wikipedia",
+      url: "https://pt.wikipedia.org/wiki/Aviao",
+      trecho: "um aviao e uma aeronave mais " &
+              "pesada que o ar")
+    check filtrarFontesIrrelevantes(
+      @[definicao],
+      "aviao turbulencia cinto seguranca").len == 0
+    let cambio = Fonte(
+      titulo: "Cambio automatico dando tranco",
+      url: "https://exemplo.invalid/cambio",
+      trecho: "tranco ao trocar de marcha no " &
+              "cambio automatico")
+    check filtrarFontesCobertura(
+      @[cambio],
+      "carro cambio automatico tranco").len == 1
+
+  test "ciclo116: refeicao generica":
+    let dicionario = Fonte(
+      titulo: "Comida - dicionario espanhol",
+      url: "https://exemplo.invalid/comida",
+      trecho: "la comida es importante para la " &
+              "familia")
+    check filtrarFontesIrrelevantes(
+      @[dicionario],
+      "comida tempero panela pressao").len == 0
+    let definicao = Fonte(
+      titulo: "Sobremesa - Wikipedia",
+      url: "https://pt.wikipedia.org/wiki/Sobremesa",
+      trecho: "sobremesa e o prato servido apos " &
+              "a refeicao principal")
+    check filtrarFontesIrrelevantes(
+      @[definicao],
+      "sobremesa chocolate forno receita").len == 0
+    let panela = Fonte(
+      titulo: "Tempero na panela de pressao",
+      url: "https://exemplo.invalid/panela",
+      trecho: "o tempero entra depois da pressao " &
+              "da panela")
+    check filtrarFontesCobertura(
+      @[panela],
+      "comida tempero panela pressao").len == 1
+
+  test "ciclo117: lazer generico":
+    let portal = Fonte(
+      titulo: "Diversao online gratis",
+      url: "https://exemplo.invalid/diversao",
+      trecho: "diversao disponivel para toda " &
+              "a familia")
+    check filtrarFontesIrrelevantes(
+      @[portal],
+      "diversao tabuleiro dado carta").len == 0
+    let loja = Fonte(
+      titulo: "Brinquedos em oferta",
+      url: "https://exemplo.invalid/brinquedos",
+      trecho: "brinquedo para todas as idades " &
+              "em promocao")
+    check filtrarFontesIrrelevantes(
+      @[loja],
+      "brinquedo pilha controle remoto").len == 0
+    let tabuleiro = Fonte(
+      titulo: "Jogo de tabuleiro com dado e carta",
+      url: "https://exemplo.invalid/tabuleiro",
+      trecho: "role o dado e compre uma carta " &
+              "do tabuleiro")
+    check filtrarFontesCobertura(
+      @[tabuleiro],
+      "jogo tabuleiro dado carta").len == 1
+
+  test "ciclo118: turismo generico":
+    let agencia = Fonte(
+      titulo: "Pacotes de viagem e hoteis",
+      url: "https://exemplo.invalid/viagem",
+      trecho: "encontre pacotes de viagem para " &
+              "destinos nacionais")
+    check filtrarFontesIrrelevantes(
+      @[agencia],
+      "viagem mala aeroporto embarque").len == 0
+    let definicao = Fonte(
+      titulo: "Turismo - Wikipedia",
+      url: "https://pt.wikipedia.org/wiki/Turismo",
+      trecho: "turismo e o deslocamento de " &
+              "pessoas para fora do seu entorno")
+    check filtrarFontesIrrelevantes(
+      @[definicao],
+      "turismo passaporte visto fronteira").len == 0
+    let embarque = Fonte(
+      titulo: "Mala e embarque no aeroporto",
+      url: "https://exemplo.invalid/embarque",
+      trecho: "despache a mala antes do embarque " &
+              "no aeroporto")
+    check filtrarFontesCobertura(
+      @[embarque],
+      "viagem mala aeroporto embarque").len == 1
+
+  test "ciclo119: publicacao generica":
+    let loja = Fonte(
+      titulo: "Shop Livro - moda feminina",
+      url: "https://exemplo.invalid/livro",
+      trecho: "livro e uma marca de roupa " &
+              "feminina")
+    check filtrarFontesIrrelevantes(
+      @[loja],
+      "livro editora capitulo pagina").len == 0
+    let definicao = Fonte(
+      titulo: "Jornal - Wikipedia",
+      url: "https://pt.wikipedia.org/wiki/Jornal",
+      trecho: "jornal e uma publicacao periodica " &
+              "de noticias")
+    check filtrarFontesIrrelevantes(
+      @[definicao],
+      "jornal manchete redacao reporter").len == 0
+    let editora = Fonte(
+      titulo: "Editora publica capitulo do livro",
+      url: "https://exemplo.invalid/editora",
+      trecho: "cada capitulo ocupa uma pagina " &
+              "da editora")
+    check filtrarFontesCobertura(
+      @[editora],
+      "livro editora capitulo pagina").len == 1
+
+  test "ciclo120: animal domestico generico":
+    let definicao = Fonte(
+      titulo: "Gato - Wikipedia",
+      url: "https://pt.wikipedia.org/wiki/Gato",
+      trecho: "o gato e um mamifero carnivoro " &
+              "domesticado")
+    check filtrarFontesIrrelevantes(
+      @[definicao],
+      "gato vacina vermifugo racao").len == 0
+    let anuncio = Fonte(
+      titulo: "Gatos para adocao",
+      url: "https://exemplo.invalid/gatos",
+      trecho: "gatos filhotes para adocao " &
+              "responsavel")
+    check filtrarFontesIrrelevantes(
+      @[anuncio],
+      "gato castracao coleira arranhador").len == 0
+    let vacina = Fonte(
+      titulo: "Vacina e vermifugo do cachorro",
+      url: "https://exemplo.invalid/vacina",
+      trecho: "a vacina e o vermifugo protegem " &
+              "o cachorro")
+    check filtrarFontesCobertura(
+      @[vacina],
+      "cachorro vacina vermifugo racao").len == 1
+
+  test "ciclo121: vegetal generico":
+    let restaurante = Fonte(
+      titulo: "Planta - restaurante vegano",
+      url: "https://exemplo.invalid/planta",
+      trecho: "planta e um restaurante de " &
+              "comida vegana")
+    check filtrarFontesIrrelevantes(
+      @[restaurante],
+      "planta poda adubo vaso").len == 0
+    let definicao = Fonte(
+      titulo: "Flor - Wikipedia",
+      url: "https://pt.wikipedia.org/wiki/Flor",
+      trecho: "a flor e a estrutura reprodutiva " &
+              "das plantas")
+    check filtrarFontesIrrelevantes(
+      @[definicao],
+      "flor buque arranjo casamento").len == 0
+    let poda = Fonte(
+      titulo: "Poda e adubo da planta no vaso",
+      url: "https://exemplo.invalid/poda",
+      trecho: "a poda e o adubo renovam a " &
+              "planta do vaso")
+    check filtrarFontesCobertura(
+      @[poda],
+      "planta poda adubo vaso").len == 1
+
+  test "ciclo122: corpo generico":
+    let dicionario = Fonte(
+      titulo: "Cabelo - dicionario",
+      url: "https://exemplo.invalid/cabelo",
+      trecho: "cabelo e o conjunto de pelos da " &
+              "cabeca")
+    check filtrarFontesIrrelevantes(
+      @[dicionario],
+      "cabelo tintura raiz descoloracao").len == 0
+    let definicao = Fonte(
+      titulo: "Pele - Wikipedia",
+      url: "https://pt.wikipedia.org/wiki/Pele",
+      trecho: "a pele e o maior orgao do corpo " &
+              "humano")
+    check filtrarFontesIrrelevantes(
+      @[definicao],
+      "pele protetor solar hidratacao").len == 0
+    let tintura = Fonte(
+      titulo: "Tintura na raiz do cabelo",
+      url: "https://exemplo.invalid/tintura",
+      trecho: "a tintura cobre a raiz sem " &
+              "descoloracao")
+    check filtrarFontesCobertura(
+      @[tintura],
+      "cabelo tintura raiz descoloracao").len == 1
+
+  test "ciclo123: saude generica":
+    let dicionario = Fonte(
+      titulo: "Saude - dicionario",
+      url: "https://exemplo.invalid/saude",
+      trecho: "saude e o estado de bem estar " &
+              "fisico e mental")
+    check filtrarFontesIrrelevantes(
+      @[dicionario],
+      "saude exame sangue colesterol").len == 0
+    let definicao = Fonte(
+      titulo: "Doenca - Wikipedia",
+      url: "https://pt.wikipedia.org/wiki/Doenca",
+      trecho: "doenca e uma condicao anormal " &
+              "do organismo")
+    check filtrarFontesIrrelevantes(
+      @[definicao],
+      "doenca sintoma tratamento remedio").len == 0
+    let exame = Fonte(
+      titulo: "Exame de sangue e colesterol",
+      url: "https://exemplo.invalid/exame",
+      trecho: "o exame de sangue mede o " &
+              "colesterol total")
+    check filtrarFontesCobertura(
+      @[exame],
+      "saude exame sangue colesterol").len == 1
+
+  test "ciclo124: mobiliario generico":
+    let empresa = Fonte(
+      titulo: "Movel Styles - empresa",
+      url: "https://exemplo.invalid/movel",
+      trecho: "movel e uma empresa de servicos")
+    check filtrarFontesIrrelevantes(
+      @[empresa],
+      "movel madeira verniz lixa").len == 0
+    let definicao = Fonte(
+      titulo: "Sofa - Wikipedia",
+      url: "https://pt.wikipedia.org/wiki/Sofa",
+      trecho: "o sofa e um movel para sentar")
+    check filtrarFontesIrrelevantes(
+      @[definicao],
+      "sofa tecido espuma reforma").len == 0
+    let verniz = Fonte(
+      titulo: "Verniz e lixa no movel de madeira",
+      url: "https://exemplo.invalid/verniz",
+      trecho: "lixe a madeira antes do verniz " &
+              "do movel")
+    check filtrarFontesCobertura(
+      @[verniz],
+      "movel madeira verniz lixa").len == 1
+
+  test "ciclo125: utensilio generico":
+    let acucar = Fonte(
+      titulo: "Panela - Wikipedia",
+      url: "https://en.wikipedia.org/wiki/Panela",
+      trecho: "panela is an unrefined whole cane " &
+              "sugar")
+    check filtrarFontesIrrelevantes(
+      @[acucar],
+      "panela pressao fogao receita").len == 0
+    let uso = Fonte(
+      titulo: "Usar panela de pressao",
+      url: "https://exemplo.invalid/pressao",
+      trecho: "receita na panela de pressao no " &
+              "fogao com seguranca")
+    check filtrarFontesCobertura(
+      @[uso],
+      "panela pressao fogao receita").len == 1
+
+  test "ciclo126: vestuario generico":
+    let loja = Fonte(
+      titulo: "Loja de camisa e moda",
+      url: "https://exemplo.invalid/moda",
+      trecho: "camisa de mulher e homem, nova " &
+              "colecao")
+    check filtrarFontesIrrelevantes(
+      @[loja],
+      "camisa lavagem tecido mancha").len == 0
+    let lavagem = Fonte(
+      titulo: "Tirar mancha de camisa",
+      url: "https://exemplo.invalid/mancha",
+      trecho: "lavagem do tecido remove a mancha " &
+              "da camisa")
+    check filtrarFontesCobertura(
+      @[lavagem],
+      "camisa lavagem tecido mancha").len == 1
+
+  test "ciclo127: espaco externo generico":
+    let prefeitura = Fonte(
+      titulo: "Prefeitura de Jardim - MS",
+      url: "https://exemplo.invalid/jardim",
+      trecho: "portal oficial da prefeitura de " &
+              "Jardim")
+    check filtrarFontesIrrelevantes(
+      @[prefeitura],
+      "jardim grama poda adubo").len == 0
+    let cuidado = Fonte(
+      titulo: "Poda e adubo no jardim",
+      url: "https://exemplo.invalid/poda",
+      trecho: "grama do jardim com poda e adubo")
+    check filtrarFontesCobertura(
+      @[cuidado],
+      "jardim grama poda adubo").len == 1
+
+  test "ciclo128: trabalho generico":
+    let portal = Fonte(
+      titulo: "Emprego - portal de vagas",
+      url: "https://exemplo.invalid/emprego",
+      trecho: "procura de emprego e recrutamento " &
+              "global, vaga nova todo dia")
+    check filtrarFontesIrrelevantes(
+      @[portal],
+      "emprego curriculo entrevista vaga").len == 0
+    let guia = Fonte(
+      titulo: "Curriculo para entrevista",
+      url: "https://exemplo.invalid/curriculo",
+      trecho: "curriculo e entrevista para a vaga " &
+              "de emprego")
+    check filtrarFontesCobertura(
+      @[guia],
+      "emprego curriculo entrevista vaga").len == 1
+
+  test "ciclo129: ensino generico":
+    let calculadora = Fonte(
+      titulo: "Calculadora de nota da prova",
+      url: "https://exemplo.invalid/nota",
+      trecho: "calcule a nota da prova pelos " &
+              "acertos")
+    check filtrarFontesIrrelevantes(
+      @[calculadora],
+      "escola fracoes prova nota").len == 0
+    let plano = Fonte(
+      titulo: "Plano de aula da escola",
+      url: "https://exemplo.invalid/aula",
+      trecho: "fracoes e prova com nota na escola")
+    check filtrarFontesCobertura(
+      @[plano],
+      "escola fracoes prova nota").len == 1
+
+  test "ciclo130: desenho generico":
+    let animado = Fonte(
+      titulo: "Desenho Animado Classico",
+      url: "https://exemplo.invalid/animado",
+      trecho: "desenhos animados completos em " &
+              "portugues")
+    check filtrarFontesIrrelevantes(
+      @[animado],
+      "desenho lapis sombreamento traco").len == 0
+    let tecnica = Fonte(
+      titulo: "Sombreamento a lapis",
+      url: "https://exemplo.invalid/lapis",
+      trecho: "desenho com lapis, traco e " &
+              "sombreamento")
+    check filtrarFontesCobertura(
+      @[tecnica],
+      "desenho lapis sombreamento traco").len == 1
+
+  test "ciclo131: comida generica":
+    let faca = Fonte(
+      titulo: "Bolo - Merriam-Webster",
+      url: "https://exemplo.invalid/bolo",
+      trecho: "bolo is a long heavy knife of " &
+              "Philippine origin")
+    check filtrarFontesIrrelevantes(
+      @[faca],
+      "bolo chocolate forno receita").len == 0
+    let receita = Fonte(
+      titulo: "Bolo de chocolate de forno",
+      url: "https://exemplo.invalid/receita",
+      trecho: "receita de bolo de chocolate no " &
+              "forno")
+    check filtrarFontesCobertura(
+      @[receita],
+      "bolo chocolate forno receita").len == 1
+
+  test "ciclo132: construcao generica":
+    let vila = Fonte(
+      titulo: "Parede - Wikipedia",
+      url: "https://en.wikipedia.org/wiki/Parede",
+      trecho: "Parede is a community near Oeiras " &
+              "and Cascais")
+    check filtrarFontesIrrelevantes(
+      @[vila],
+      "parede tinta massa reboco").len == 0
+    let pintura = Fonte(
+      titulo: "Tinta e reboco na parede",
+      url: "https://exemplo.invalid/parede",
+      trecho: "massa e reboco antes da tinta da " &
+              "parede")
+    check filtrarFontesCobertura(
+      @[pintura],
+      "parede tinta massa reboco").len == 1
+
+  test "ciclo133: banco generico":
+    let portal = Fonte(
+      titulo: "iDinheiro - decisoes financeiras",
+      url: "https://exemplo.invalid/dinheiro",
+      trecho: "dinheiro, conta e cartao de " &
+              "credito")
+    check filtrarFontesIrrelevantes(
+      @[portal],
+      "conta cartao tarifa limite").len == 0
+    let guia = Fonte(
+      titulo: "Tarifa e limite do cartao",
+      url: "https://exemplo.invalid/tarifa",
+      trecho: "conta com cartao, tarifa e limite")
+    check filtrarFontesCobertura(
+      @[guia],
+      "conta cartao tarifa limite").len == 1
+
+  test "ciclo134: exercicio generico":
+    let tourada = Fonte(
+      titulo: "Caminhada - dicionario",
+      url: "https://exemplo.invalid/corrida",
+      trecho: "caminhada e o ato de " &
+              "andar")
+    check filtrarFontesIrrelevantes(
+      @[tourada],
+      "caminhada maratona pace distancia").len == 0
+    let plano = Fonte(
+      titulo: "Pace na maratona",
+      url: "https://exemplo.invalid/pace",
+      trecho: "caminhada de maratona com pace e " &
+              "distancia")
+    check filtrarFontesCobertura(
+      @[plano],
+      "caminhada maratona pace distancia").len == 1
+
+  test "ciclo135: tecnologia generica":
+    let discurso = Fonte(
+      titulo: "Rede - Wikipedia",
+      url: "https://de.wikipedia.org/wiki/Rede",
+      trecho: "eine Rede ist eine Rede vor " &
+              "Publikum")
+    check filtrarFontesIrrelevantes(
+      @[discurso],
+      "rede servidor conexao latencia").len == 0
+    let guia = Fonte(
+      titulo: "Latencia do servidor",
+      url: "https://exemplo.invalid/latencia",
+      trecho: "rede com servidor, conexao e " &
+              "latencia")
+    check filtrarFontesCobertura(
+      @[guia],
+      "rede servidor conexao latencia").len == 1
+
+  test "ciclo136: moradia generica":
+    let sigla = Fonte(
+      titulo: "CASAS Homepage",
+      url: "https://www.casas.org/",
+      trecho: "the CASAS office will close for " &
+              "the holidays")
+    check filtrarFontesIrrelevantes(
+      @[sigla],
+      "casa reforma telha pintura").len == 0
+    let reforma = Fonte(
+      titulo: "Reforma e pintura da casa",
+      url: "https://exemplo.invalid/reforma",
+      trecho: "casa com reforma, telha e pintura")
+    check filtrarFontesCobertura(
+      @[reforma],
+      "casa reforma telha pintura").len == 1
+
+  test "ciclo137: descanso generico":
+    let caixa = Fonte(
+      titulo: "Sonos - caixas de som",
+      url: "https://www.sonos.com/",
+      trecho: "play music and podcasts with Sonos " &
+              "speakers")
+    check filtrarFontesIrrelevantes(
+      @[caixa],
+      "sono insonia travesseiro melatonina").len == 0
+    let guia = Fonte(
+      titulo: "Insonia e melatonina",
+      url: "https://exemplo.invalid/insonia",
+      trecho: "sono com insonia, travesseiro e " &
+              "melatonina")
+    check filtrarFontesCobertura(
+      @[guia],
+      "sono insonia travesseiro melatonina").len == 1
+
+  test "ciclo138: sentido generico":
+    let nome = Fonte(
+      titulo: "Luz - Wikipedia",
+      url: "https://en.wikipedia.org/wiki/Luz",
+      trecho: "Luz is a given name and surname")
+    check filtrarFontesIrrelevantes(
+      @[nome],
+      "luz lampada interruptor tomada").len == 0
+    let guia = Fonte(
+      titulo: "Lampada e interruptor",
+      url: "https://exemplo.invalid/lampada",
+      trecho: "luz com lampada, interruptor e " &
+              "tomada")
+    check filtrarFontesCobertura(
+      @[guia],
+      "luz lampada interruptor tomada").len == 1
+
+  test "ciclo139: medida generica":
+    let moeda = Fonte(
+      titulo: "Peso - Wikipedia",
+      url: "https://en.wikipedia.org/wiki/Peso",
+      trecho: "the peso is the monetary unit of " &
+              "several countries")
+    check filtrarFontesIrrelevantes(
+      @[moeda],
+      "peso balanca quilo grama").len == 0
+    let guia = Fonte(
+      titulo: "Balanca em quilo e grama",
+      url: "https://exemplo.invalid/balanca",
+      trecho: "peso na balanca em quilo e grama")
+    check filtrarFontesCobertura(
+      @[guia],
+      "peso balanca quilo grama").len == 1
+
+  test "ciclo140: conceito generico":
+    let empresa = Fonte(
+      titulo: "COR - design furniture",
+      url: "https://www.cor.de/",
+      trecho: "COR stands for timeless designs of " &
+              "seating furniture")
+    check filtrarFontesIrrelevantes(
+      @[empresa],
+      "cor tinta parede pintura").len == 0
+    let guia = Fonte(
+      titulo: "Tinta e pintura de parede",
+      url: "https://exemplo.invalid/tinta",
+      trecho: "cor da tinta na pintura da parede")
+    check filtrarFontesCobertura(
+      @[guia],
+      "cor tinta parede pintura").len == 1
+
+  test "ciclo141: vida generica":
+    let serie = Fonte(
+      titulo: "Vida (TV series) - Wikipedia",
+      url: "https://en.wikipedia.org/wiki/Vida",
+      trecho: "Vida is an American comedy-drama " &
+              "television series")
+    check filtrarFontesIrrelevantes(
+      @[serie],
+      "vida nascimento historia biografia").len == 0
+    let guia = Fonte(
+      titulo: "Biografia e nascimento",
+      url: "https://exemplo.invalid/biografia",
+      trecho: "vida, nascimento, historia e " &
+              "biografia")
+    check filtrarFontesCobertura(
+      @[guia],
+      "vida nascimento historia biografia").len == 1
+
+  test "ciclo142: calendario generico":
+    let navegador = Fonte(
+      titulo: "Dia - browser",
+      url: "https://www.diabrowser.com/",
+      trecho: "Dia is the browser for better days " &
+              "at work")
+    check filtrarFontesIrrelevantes(
+      @[navegador],
+      "dia calendario feriado agenda").len == 0
+    let guia = Fonte(
+      titulo: "Calendario de feriados",
+      url: "https://exemplo.invalid/calendario",
+      trecho: "dia no calendario com feriado e " &
+              "agenda")
+    check filtrarFontesCobertura(
+      @[guia],
+      "dia calendario feriado agenda").len == 1
+
+  test "ciclo143: direcao e contexto":
+    let regiao = Fonte(
+      titulo: "Norte - regiao",
+      url: "https://exemplo.invalid/norte",
+      trecho: "o norte e uma regiao do pais")
+    check filtrarFontesIrrelevantes(
+      @[regiao],
+      "norte bussola mapa rota").len == 0
+    let guia = Fonte(
+      titulo: "Bussola e mapa",
+      url: "https://exemplo.invalid/bussola",
+      trecho: "norte na bussola, mapa e rota")
+    check filtrarFontesCobertura(
+      @[guia],
+      "norte bussola mapa rota").len == 1
 
 suite "ambiente Windows (cache, UTF-16, rename)":
   test "base do cache por sistema, com separador do sistema":

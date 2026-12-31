@@ -1852,3 +1852,31 @@ Fixo: protocolo, restricoes e criterios de verificacao. Variavel: dados de cada 
     check "garanto" notin noBloco.pacote
     check "Justificativa" notin noBloco.pacote
     check "\n42 testes passaram\nmedia 25 ms\n" in noBloco.pacote
+
+  test "ciclo77: VISAO leve de 2-3 palavras nao e grave":
+    # Uso real: "fotografo casamento ensaio" (3 palavras)
+    # e "bolo cenoura" (2) sao a VISAO inteira do leve;
+    # o limiar de 4 gerava grave falso no molde da CLI.
+    for visao in ["fotografo casamento ensaio", "bolo cenoura"]:
+      let caminho = tmpDir / "ciclo77-leve-curto.md"
+      writeFile(caminho, "RIGOR: leve\n[VISAO] " & visao & "\n" &
+        "ALVO (P1 - com numero)\n" &
+        "- Entrega em ate 2 dias e custo <= 500 reais\n" &
+        "VERIFICACAO\n" &
+        "- Caixa-preta: conferir a entrega com exit code 0\n" &
+        "PRONTO QUANDO\n" &
+        "- A verificacao passar, com 0 defeitos graves\n" &
+        "CORTE / NAO-OBJETIVOS\n" &
+        "- Nao incluir nada alem do pedido\n")
+      let chk = run(["check", "--json", caminho])
+      let js = parseJson(chk.outp)
+      check "VISAO" notin $js["secoes_sem_conteudo"]
+      check "sem VISAO" notin $js["graves"]
+    # Uma palavra so continua sem conteudo proprio.
+    let uma = tmpDir / "ciclo77-leve-uma.md"
+    writeFile(uma, "RIGOR: leve\n[VISAO] aquario\n" &
+      "ALVO (P1 - com numero)\n- Volume <= 40 litros\n" &
+      "VERIFICACAO\n- Caixa-preta: medir com exit code 0\n" &
+      "PRONTO QUANDO\n- A verificacao passar, 0 graves\n" &
+      "CORTE / NAO-OBJETIVOS\n- Nao incluir peixe\n")
+    check "sem VISAO" in run(["check", uma]).outp
