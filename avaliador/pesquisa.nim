@@ -1373,8 +1373,100 @@ proc relevanteParaEscopo(f: Fonte, termos: seq[string],
   if consulta.len > 0 and not f.casaObrigatorios(consulta):
     return false
   let a = f.acertos(termos)
-  let assunto = termosAssunto(termos)
+  # Unidade depois de numero e quantidade, nao assunto (ciclo
+  # 147, estrutural): "marmita 1800 calorias" tinha assunto
+  # composto marmita+caloria e o artigo "Marmita" caia na regra
+  # do titulo de 1 palavra; "8 itens 100 lanches" idem. O termo
+  # logo apos um numero sai do assunto efetivo, sem lista nova.
+  var assunto = termosAssunto(termos)
+  if consulta.len > 0:
+    let seqConsulta = tokensRelevancia(limparConsulta(consulta))
+    var unidades: seq[string] = @[]
+    for i in 1 ..< seqConsulta.len:
+      if seqConsulta[i - 1].len > 0 and
+         seqConsulta[i - 1].allIt(it.isDigit):
+        unidades.add(seqConsulta[i])
+    if unidades.len > 0:
+      assunto = assunto.filterIt(it notin unidades)
   let principal = termoPrincipal(termos)
+  # Sentido pelo titulo (ciclo 147, estrutural, sem lista nova):
+  # os 4 sentidos errados restantes do teste grande.
+  let tituloBruto = f.titulo
+  let abreParen = tituloBruto.find('(')
+  let tituloPrincipal = if abreParen >= 0:
+                          tituloBruto[0 ..< abreParen]
+                        else: tituloBruto
+  let tituloPrincipalToks = tokensRelevancia(tituloPrincipal)
+  let fonteToks = tokensRelevancia(f.titulo & " " & f.trecho)
+  if f.ehWikipedia and principal.len >= 5:
+    # Principal so no parenteses desambiguador nao e o assunto
+    # do artigo: "Boa Viagem (Salvador)" p/ "viagem Salvador"
+    # e bairro, nao viagem; "Salvador (Bahia)" prova normal.
+    var parenToks: seq[string] = @[]
+    if abreParen >= 0:
+      let fecha = tituloBruto.find(')', abreParen)
+      if fecha > abreParen:
+        parenToks = tokensRelevancia(
+          tituloBruto[abreParen + 1 ..< fecha])
+    # Parenteses que cobre 2+ termos do assunto e subtitulo
+    # descritivo, nao desambiguador: "Nim (linguagem de
+    # programacao)" p/ "nim linguagem programacao" prova.
+    let parenAssunto = assunto.filterIt(it in parenToks).len
+    if principal in parenToks and
+       principal notin tituloPrincipalToks and
+       parenAssunto < 2:
+      return false
+    # Desambiguador de outro sentido: titulo principal de 1
+    # palavra = o principal, parenteses com termo fora da
+    # consulta e contexto da consulta ausente da fonte --
+    # "Alongamento (asa)" p/ "alongamento 10 minutos" e
+    # aerodinamica, nao exercicio. "Betta (peixe)" nao cai:
+    # o principal la e aquario, nao betta.
+    # Principal com maiuscula no meio da consulta e nome
+    # proprio: o parenteses e qualificacao de lugar
+    # ("Salvador (Bahia)"), nao outro sentido.
+    var principalProprio = false
+    let palavrasConsulta = strutils.splitWhitespace(consulta)
+    for i in 1 ..< palavrasConsulta.len:
+      let p = palavrasConsulta[i]
+      if p.len > 0 and p[0].isUpperAscii and
+         tokensRelevancia(p) == @[principal]:
+        principalProprio = true
+    # Nome proprio no inicio ("Salvador viagem"): primeira
+    # palavra com maiuscula e segunda com letra minuscula;
+    # "Alongamento 10 minutos" tem numero depois, nao cai.
+    if palavrasConsulta.len >= 2 and
+       palavrasConsulta[0].len > 0 and
+       palavrasConsulta[0][0].isUpperAscii and
+       tokensRelevancia(palavrasConsulta[0]) == @[principal] and
+       palavrasConsulta[1].len > 0 and
+       palavrasConsulta[1][0].isLowerAscii:
+      principalProprio = true
+    if tituloPrincipalToks == @[principal] and abreParen >= 0 and
+       not principalProprio:
+      let fechaParen = tituloBruto.find(')', abreParen)
+      if fechaParen > abreParen:
+        let desamb = tokensRelevancia(
+          tituloBruto[abreParen + 1 ..< fechaParen]).filterIt(
+          it notin ["wikipedia", "wikidata", "pt", "es", "en"])
+        let contextoAusente = termos.anyIt(
+          it != principal and it.anyIt(it.isAlphaAscii) and
+          it notin fonteToks)
+        if desamb.len > 0 and
+           not desamb.anyIt(it in termos) and contextoAusente:
+          return false
+  # Termo curto no titulo rouba o sentido (ciclo 147): fonte
+  # com o termo curto (<=3, sigla/nome ambiguo) no titulo e o
+  # principal so no trecho e sobre o termo curto no outro
+  # sentido -- "Jogo de tabuleiro nim" (nim = jogo chines)
+  # p/ "xadrez nim" (nim = linguagem). Principal no titulo
+  # continua provando normal.
+  if assunto.len >= 2 and principal.len >= 5 and
+     principal notin tokensRelevancia(f.titulo) and
+     principal in tokensRelevancia(f.trecho) and
+     assunto.anyIt(it.len <= 3 and
+                   it in tokensRelevancia(f.titulo)):
+    return false
   let principalCasa = principal.len > 0 and principal in
     tokensRelevancia(f.titulo & " " & f.trecho)
   if consulta.len > 0 and a.titulo >= 1 and a.assunto >= 1 and
@@ -1391,11 +1483,16 @@ proc relevanteParaEscopo(f: Fonte, termos: seq[string],
     # o assunto composto do pedido (teste grande ciclo 145).
     # Titulo composto com o principal ("Tecnica Pomodoro",
     # "Dom Casmurro") continua provando.
-    let tituloToks = tokensRelevancia(f.titulo).filterIt(
-      it.len >= 3 and
-      it notin ["wikipedia", "wikidata", "pt", "es", "en"])
+    let tituloToks = tituloPrincipalToks.filterIt(it.len >= 3)
+    # Titulo de 1 palavra prova quando o assunto efetivo e 1
+    # termo so ("Marmita" p/ "marmita 1800 calorias", ciclo
+    # 147) ou o resto do assunto e termo curto ambiguo
+    # ("Xadrez" p/ "xadrez nim": o fato certo e o do
+    # principal; nim sozinho traria o jogo chines).
+    let restoCurto = assunto.allIt(it == principal or it.len <= 3)
     if principal.len >= 5 and principal in tituloToks and
-       (tituloToks.len >= 2 or a.assunto >= 2):
+       (tituloToks.len >= 2 or a.assunto >= 2 or
+        assunto.len <= 1 or restoCurto):
       return true
   # Termo obrigatorio no titulo e o assunto, mesmo cobrindo 1
   # termo so: artigo "Betta" entra p/ "aquario 40 litros betta"

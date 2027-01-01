@@ -3249,6 +3249,75 @@ CORTE / NAO-OBJETIVOS
     check filtrarFontesCobertura(
       @[tabuleiro], "jogo tabuleiro cooperativo").len == 1
 
+  test "ciclo147: sentido pelo titulo, sem lista nova":
+    # Principal so no parenteses: bairro, nao viagem.
+    let bairro = Fonte(
+      titulo: "Boa Viagem (Salvador) (Wikipedia pt)",
+      url: "https://pt.wikipedia.org/wiki/Boa_Viagem",
+      trecho: "Boa Viagem e um bairro de Salvador")
+    check filtrarFontesCobertura(
+      @[bairro], "viagem Salvador").len == 0
+    let cidade = Fonte(
+      titulo: "Salvador (Bahia) (Wikipedia pt)",
+      url: "https://pt.wikipedia.org/wiki/Salvador",
+      trecho: "Salvador e a capital da Bahia")
+    check filtrarFontesCobertura(
+      @[cidade], "viagem Salvador").len == 1
+    # Desambiguador de outro sentido + contexto ausente.
+    let asa = Fonte(
+      titulo: "Alongamento (asa) (Wikipedia pt)",
+      url: "https://pt.wikipedia.org/wiki/Alongamento",
+      trecho: "o alongamento de uma asa e a relacao " &
+              "entre envergadura e corda")
+    check filtrarFontesCobertura(
+      @[asa], "alongamento 10 minutos").len == 0
+    let rotina = Fonte(
+      titulo: "Alongamento completo em 10 minutos",
+      url: "https://exemplo.invalid/alongamento",
+      trecho: "alongamento em menos de 10 minutos")
+    check filtrarFontesCobertura(
+      @[rotina], "alongamento 10 minutos").len == 1
+    # Unidade apos numero nao e assunto: marmita volta.
+    let marmita = Fonte(
+      titulo: "Marmita (Wikipedia pt)",
+      url: "https://pt.wikipedia.org/wiki/Marmita",
+      trecho: "marmitas sao porcoes de comida de " &
+              "trabalhadores")
+    check filtrarFontesCobertura(
+      @[marmita], "marmita 1800 calorias").len == 1
+    # Termo curto no titulo nao rouba o principal; o fato
+    # certo e o artigo do principal.
+    let jogoNim = Fonte(
+      titulo: "Jogo de tabuleiro nim - YouTube",
+      url: "https://www.youtube.com/watch?v=x",
+      trecho: "aula de xadrez com o jogo chamado nim")
+    check filtrarFontesCobertura(
+      @[jogoNim], "xadrez nim").len == 0
+    let xadrez = Fonte(
+      titulo: "Xadrez (Wikipedia pt)",
+      url: "https://pt.wikipedia.org/wiki/Xadrez",
+      trecho: "xadrez e um jogo de tabuleiro estrategico")
+    check filtrarFontesCobertura(
+      @[xadrez], "xadrez nim").len == 1
+    # Assunto composto de termos longos segue reprovando
+    # titulo de 1 palavra (ciclo 145 nao regrediu).
+    let compras = Fonte(
+      titulo: "Compras (Wikipedia pt)",
+      url: "https://pt.wikipedia.org/wiki/Compras",
+      trecho: "compras e a aquisicao de bens")
+    check filtrarFontesCobertura(
+      @[compras], "lista de compras").len == 0
+    # Variacoes: nome proprio no inicio da consulta e
+    # parenteses descritivo com 2+ termos do assunto.
+    check filtrarFontesCobertura(
+      @[cidade], "Salvador viagem").len == 1
+    let nimLang = Fonte(
+      titulo: "Nim (linguagem de programacao) (Wikipedia pt)",
+      url: "https://pt.wikipedia.org/wiki/Nim",
+      trecho: "Nim e uma linguagem de programacao compilada")
+    check filtrarFontesCobertura(
+      @[nimLang], "nim linguagem programacao").len == 1
+
 suite "ambiente Windows (cache, UTF-16, rename)":
   test "base do cache por sistema, com separador do sistema":
     # Windows: %LOCALAPPDATA%\corretor-cego; sem LOCALAPPDATA,
