@@ -301,9 +301,10 @@ ORCAMENTO (rigor autonomo - teto e parada)
     proc semear(consulta: string, fontes: JsonNode) =
       let chave = $secureHash(consulta & "|rapida|en-US|5")
       writeFile(cacheDir / "fontes" / (chave & ".json"),
-        $(%*{"gravado_em": epochTime(), "fontes": fontes}))
-    # Cache vazio e miss por desenho; fonte fora do assunto e
-    # filtrada e o aviso honesto sai sem rede.
+        $(%*{"gravado_em": epochTime(), "fontes": fontes,
+             "cobertura_vazia": true}))
+    # Ciclo 155: marcador = busca completa ja feita; fonte
+    # fora do assunto e filtrada e o aviso sai sem rede.
     semear("plano estudo matematica ENEM 30 dias", %*[{
       "titulo": "Receita de bolo",
       "url": "https://exemplo.invalid/bolo",
@@ -706,7 +707,8 @@ Fixo: protocolo, restricoes e criterios de verificacao. Variavel: dados de cada 
     proc semear(consulta: string, fontes: JsonNode) =
       let chave = $secureHash(consulta & "|rapida|en-US|5")
       writeFile(cacheDir / "fontes" / (chave & ".json"),
-        $(%*{"gravado_em": epochTime(), "fontes": fontes}))
+        $(%*{"gravado_em": epochTime(), "fontes": fontes,
+             "cobertura_vazia": true}))
     semear("bicicleta aro 29", %*[
       {"titulo": "Roda de bicicleta (Wikipedia pt)",
        "url": "https://pt.wikipedia.org/wiki/Roda_de_bicicleta",
@@ -721,7 +723,8 @@ Fixo: protocolo, restricoes e criterios de verificacao. Variavel: dados de cada 
     # Mesma consulta no nivel profunda (cache separado por nivel).
     let chaveProf = $secureHash("assunto sem fonte|profunda|en-US|5")
     writeFile(cacheDir / "fontes" / (chaveProf & ".json"),
-      $(%*{"gravado_em": epochTime(), "fontes": [
+      $(%*{"gravado_em": epochTime(), "cobertura_vazia": true,
+           "fontes": [
         {"titulo": "Indonesia PDP Law",
          "url": "https://exemplo.invalid/pdp",
          "trecho": "Personal Data Protection Law"}]}))

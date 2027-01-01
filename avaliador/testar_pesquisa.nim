@@ -3318,6 +3318,1395 @@ CORTE / NAO-OBJETIVOS
     check filtrarFontesCobertura(
       @[nimLang], "nim linguagem programacao").len == 1
 
+  test "ciclo148: instancia especifica pelo nome proprio no titulo":
+    # Prova especifica e recorte de pais nao sao o assunto
+    # generico da consulta.
+    let silvestre = Fonte(
+      titulo: "Corrida Internacional de São Silvestre " &
+              "(Wikipedia pt)",
+      url: "https://pt.wikipedia.org/wiki/Corrida",
+      trecho: "e uma corrida de rua realizada em Sao Paulo")
+    check filtrarFontesCobertura(
+      @[silvestre], "corrida 5 km").len == 0
+    let portugal = Fonte(
+      titulo: "Energia solar em Portugal (Wikipedia pt)",
+      url: "https://pt.wikipedia.org/wiki/Energia_solar",
+      trecho: "capacidade solar instalada em Portugal")
+    check filtrarFontesCobertura(
+      @[portugal], "energia solar").len == 0
+    # Nome proprio pedido na consulta prova normal, e a 1a
+    # palavra do titulo e o assunto capitalizado.
+    check filtrarFontesCobertura(
+      @[portugal], "energia solar Portugal").len == 1
+    let fiat = Fonte(
+      titulo: "Fiat Uno (Wikipedia pt)",
+      url: "https://pt.wikipedia.org/wiki/Fiat_Uno",
+      trecho: "em 1994 o Uno turbo tinha motor italiano")
+    check filtrarFontesCobertura(@[fiat], "uno 94").len == 1
+    let pomodoro = Fonte(
+      titulo: "Técnica pomodoro (Wikipedia pt)",
+      url: "https://pt.wikipedia.org/wiki/Pomodoro",
+      trecho: "metodo de gerenciamento de tempo com cronometro")
+    check filtrarFontesCobertura(
+      @[pomodoro], "relogio pomodoro nim").len == 1
+    # Artigo generico do mesmo assunto continua provando.
+    let solar = Fonte(
+      titulo: "Energia solar (Wikipedia pt)",
+      url: "https://pt.wikipedia.org/wiki/Energia_solar",
+      trecho: "energia solar e a energia do Sol")
+    check filtrarFontesCobertura(
+      @[solar], "energia solar").len == 1
+    # Sigla e sufixo do site nao sao instancia especifica.
+    let servidorWiki = Fonte(
+      titulo: "Servidor – Wikipédia, a enciclopédia livre",
+      url: "https://pt.wikipedia.org/wiki/Servidor",
+      trecho: "servidor http responde requisicoes http")
+    check filtrarFontesCobertura(
+      @[servidorWiki], "servidor http nim").len == 1
+    let ppc = Fonte(
+      titulo: "Lista de paises por PPC (Wikipedia pt)",
+      url: "https://pt.wikipedia.org/wiki/Lista",
+      trecho: "listas de paises pelo Poder de Paridade " &
+              "de Compra, lista de compras comparada")
+    check filtrarFontesCobertura(
+      @[ppc], "aplicativo lista compras").len == 1
+
+  test "ciclo149: pagina de desambiguacao nao prova assunto":
+    let horta = Fonte(
+      titulo: "Horta - Wikipedia",
+      url: "https://en.wikipedia.org/wiki/Horta",
+      trecho: "This disambiguation page lists articles " &
+              "associated with the title Horta")
+    check filtrarFontesCobertura(
+      @[horta], "horta apartamento").len == 0
+    let hortaPt = Fonte(
+      titulo: "Horta (desambiguação) (Wikipedia pt)",
+      url: "https://pt.wikipedia.org/wiki/Horta",
+      trecho: "Horta pode referir-se a: bairro, cidade")
+    check filtrarFontesCobertura(
+      @[hortaPt], "horta apartamento").len == 0
+    # Artigo de verdade do mesmo assunto continua provando.
+    let hortaCasa = Fonte(
+      titulo: "Horta doméstica (Wikipedia pt)",
+      url: "https://pt.wikipedia.org/wiki/Horta_domestica",
+      trecho: "horta em apartamento com vasos e luz")
+    check filtrarFontesCobertura(
+      @[hortaCasa], "horta apartamento").len == 1
+
+  test "ciclo150: contexto ausente, sentido solto fora":
+    # Casa 1 assunto, nenhum outro termo longo da consulta.
+    let literatura = Fonte(
+      titulo: "Literatura infantil (Wikipedia pt)",
+      url: "https://pt.wikipedia.org/wiki/Literatura_infantil",
+      trecho: "historias e livros criados para criancas")
+    check filtrarFontesCobertura(
+      @[literatura], "bolo aniversario infantil").len == 0
+    let jogoEletronico = Fonte(
+      titulo: "Jogo eletrônico (Wikipedia pt)",
+      url: "https://pt.wikipedia.org/wiki/Jogo_eletronico",
+      trecho: "jogo no qual o jogador interage por controles")
+    check filtrarFontesCobertura(
+      @[jogoEletronico], "jogo plataforma nim").len == 0
+    let curriculo = Fonte(
+      titulo: "Currículo (Wikipedia pt)",
+      url: "https://pt.wikipedia.org/wiki/Curriculo",
+      trecho: "totalidade das experiencias dos alunos na " &
+              "educacao")
+    check filtrarFontesCobertura(
+      @[curriculo], "curriculo programador").len == 0
+    let receita = Fonte(
+      titulo: "Horta Recipe (Greek Wild Greens)",
+      url: "https://exemplo.invalid/horta",
+      trecho: "horta is a dish of braised wild greens")
+    check filtrarFontesCobertura(
+      @[receita], "horta apartamento").len == 0
+    # Excecoes: nome proprio, unidade apos numero, termo
+    # curto e contexto presente continuam provando.
+    let iracema = Fonte(
+      titulo: "Iracema (Wikipedia pt)",
+      url: "https://pt.wikipedia.org/wiki/Iracema",
+      trecho: "romance brasileiro publicado em 1865")
+    check filtrarFontesCobertura(
+      @[iracema], "resumo livro Iracema").len == 1
+    let marmita = Fonte(
+      titulo: "Marmita (Wikipedia pt)",
+      url: "https://pt.wikipedia.org/wiki/Marmita",
+      trecho: "marmitas sao porcoes de comida")
+    check filtrarFontesCobertura(
+      @[marmita], "marmita 1800 calorias").len == 1
+    let xadrez = Fonte(
+      titulo: "Xadrez (Wikipedia pt)",
+      url: "https://pt.wikipedia.org/wiki/Xadrez",
+      trecho: "xadrez e um jogo de tabuleiro")
+    check filtrarFontesCobertura(
+      @[xadrez], "xadrez nim").len == 1
+    let bolo = Fonte(
+      titulo: "Bolo de aniversario infantil",
+      url: "https://exemplo.invalid/bolo",
+      trecho: "bolo de aniversario para festa infantil")
+    check filtrarFontesCobertura(
+      @[bolo], "bolo aniversario infantil").len == 1
+
+  test "ciclo151: principal ausente e entidade nomeada":
+    let generos = Fonte(
+      titulo: "Lista de gêneros cinematográficos " &
+              "(Wikipedia pt)",
+      url: "https://pt.wikipedia.org/wiki/Lista_de_generos",
+      trecho: "lista que relaciona os generos de filmes")
+    check filtrarFontesCobertura(
+      @[generos], "lista filmes terror").len == 0
+    let operacao = Fonte(
+      titulo: "Operação Castelo de Areia (Wikipedia pt)",
+      url: "https://pt.wikipedia.org/wiki/Operacao",
+      trecho: "operacao da Policia Federal em 2009")
+    check filtrarFontesCobertura(
+      @[operacao], "castelo areia").len == 0
+    # Excecoes: nome pedido, caixa de frase, especifico.
+    let dom = Fonte(
+      titulo: "Dom Casmurro (Wikipedia pt)",
+      url: "https://pt.wikipedia.org/wiki/Dom_Casmurro",
+      trecho: "romance de Machado de Assis")
+    check filtrarFontesCobertura(
+      @[dom], "resumo livro Dom Casmurro").len == 1
+    let pomodoro = Fonte(
+      titulo: "Técnica pomodoro (Wikipedia pt)",
+      url: "https://pt.wikipedia.org/wiki/Tecnica_pomodoro",
+      trecho: "metodo de gerenciamento de tempo")
+    check filtrarFontesCobertura(
+      @[pomodoro], "relogio pomodoro nim").len == 1
+    let fiat = Fonte(
+      titulo: "Fiat Uno (Wikipedia pt)",
+      url: "https://pt.wikipedia.org/wiki/Fiat_Uno",
+      trecho: "em 1994 o Uno turbo tinha motor italiano")
+    check filtrarFontesCobertura(@[fiat], "uno 94").len == 1
+    let castelo = Fonte(
+      titulo: "Castelo de areia (Wikipedia pt)",
+      url: "https://pt.wikipedia.org/wiki/Castelo_de_areia",
+      trecho: "castelo de areia feito na praia com balde")
+    check filtrarFontesCobertura(
+      @[castelo], "castelo areia").len == 1
+
+  test "ciclo152: fato escolhe a frase do assunto composto":
+    let generos = Fonte(
+      titulo: "Lista de gêneros cinematográficos",
+      url: "https://pt.wikipedia.org/wiki/Lista",
+      trecho: "Esta lista relaciona os generos de filmes. " &
+              "O filme de terror busca assustar o publico. " &
+              "A comedia busca fazer rir.")
+    let fato = fatoDoEscopo(generos, "lista filmes terror")
+    check "terror" in fato
+    check "relaciona" notin fato
+    # Sem frase melhor que o comeco, o comeco fica.
+    let bolo = Fonte(
+      titulo: "Bolo de cenoura",
+      url: "https://pt.wikipedia.org/wiki/Bolo",
+      trecho: "O bolo de cenoura leva cenoura na massa. " &
+              "Existem dois estilos distintos.")
+    check "bolo de cenoura" in
+      fatoDoEscopo(bolo, "bolo cenoura").toLowerAscii()
+    # Frase especifica continua vencendo a do assunto.
+    let uno = Fonte(
+      titulo: "Fiat Uno",
+      url: "https://pt.wikipedia.org/wiki/Fiat_Uno",
+      trecho: "O Uno e um automovel compacto da Fiat. " &
+              "Em 1994 surgiu a versao turbo do Uno.")
+    check "1994" in fatoDoEscopo(uno, "uno 94")
+
+  test "ciclo153: rota nomeada generico+de+nome proprio fora":
+    let rota = Fonte(
+      titulo: "Viagem do Japão (Wikipedia pt)",
+      url: "https://pt.wikipedia.org/wiki/Viagem_do_Japao",
+      trecho: "rota comercial estabelecida pelos " &
+              "portugueses entre 1550 e 1639")
+    check filtrarFontesCobertura(
+      @[rota], "viagem Japao").len == 0
+    # Assunto minusculo no titulo e o artigo certo.
+    let bolo = Fonte(
+      titulo: "Bolo de cenoura (Wikipedia pt)",
+      url: "https://pt.wikipedia.org/wiki/Bolo_de_cenoura",
+      trecho: "bolo doce com cenoura misturada na massa")
+    check filtrarFontesCobertura(
+      @[bolo], "bolo cenoura").len == 1
+    # Generico fora da consulta: artigo de turismo fica.
+    let turismo = Fonte(
+      titulo: "Turismo no Japão (Wikipedia pt)",
+      url: "https://pt.wikipedia.org/wiki/Turismo_no_Japao",
+      trecho: "turismo no Japao com templos e cidades")
+    check filtrarFontesCobertura(
+      @[turismo], "viagem Japao").len == 1
+
+  test "ciclo154: principal no titulo quebra exclusividade wiki":
+    let molde = "ESCOPO / CENA\n- <itens>\n\nINTERFACES\n"
+    # Empate de cobertura: terror so no trecho longo da
+    # Wikipedia generica, terror no titulo da lista certa.
+    let doc = prePreencherEscopo(molde, @[
+      Fonte(titulo: "Melhores filmes de terror de todos os tempos",
+            url: "https://exemplo.invalid/lista-terror",
+            trecho: "ordem da lista por avaliacao e popularidade"),
+      Fonte(titulo: "Lista de generos cinematograficos " &
+                    "(Wikipedia pt)",
+            url: "https://pt.wikipedia.org/wiki/Lista_de_generos",
+            trecho: "esta lista relaciona os tipos de filmes. " &
+                    "Comedia de terror e um dos generos.")],
+      "lista filmes terror")
+    check "Melhores filmes de terror" in doc
+    check doc.find("Melhores filmes de terror") <
+          doc.find("Lista de generos")
+    # Ciclo 166: Wikipedia de titulo de 1 palavra ("Castelo")
+    # e generica p/ assunto composto e nao esconde a fonte
+    # focada; ela entra depois como contexto.
+    let castelo = prePreencherEscopo(molde, @[
+      Fonte(titulo: "Praia de areia",
+            url: "https://exemplo.invalid/praia",
+            trecho: "castelo de areia na praia em dia de sol"),
+      Fonte(titulo: "Castelo (Wikipedia pt)",
+            url: "https://pt.wikipedia.org/wiki/Castelo",
+            trecho: "castelo medieval com areia ao redor das " &
+                    "muralhas antigas")],
+      "castelo areia")
+    check "exemplo.invalid/praia" in castelo
+    check castelo.find("exemplo.invalid/praia") <
+          castelo.find("pt.wikipedia.org/wiki/Castelo")
+
+  test "ciclo155: cache sem cobertura e sem marcador e miss":
+    # Fonte fraca gravada antes da regra apertar nao bloqueia
+    # a rede pelo TTL; marcado, nao repete a busca na janela.
+    let fraca = @[Fonte(
+      titulo: "AquaRio - Aquario Marinho do Rio",
+      url: "https://exemplo.invalid/aquario",
+      trecho: "o maior aquario marinho da America do Sul")]
+    check not cacheServeConsulta(
+      fraca, "aquario agua salgada", false)
+    check cacheServeConsulta(
+      fraca, "aquario agua salgada", true)
+    let certa = @[Fonte(
+      titulo: "Aquario de agua salgada: guia completo",
+      url: "https://exemplo.invalid/guia",
+      trecho: "como montar um aquario de agua salgada em casa")]
+    check cacheServeConsulta(
+      certa, "aquario agua salgada", false)
+    check not cacheServeConsulta(
+      @[], "aquario agua salgada", true)
+    # Marcador grava e le de volta; sem marcador, falso.
+    let dir = getTempDir() / "corretor-cego-ciclo155"
+    createDir(dir)
+    let caminho = dir / "fontes.json"
+    gravarCacheFontes(caminho, fraca, agora = 1_000_000.0,
+                      coberturaVazia = true)
+    check cacheMarcadoCoberturaVazia(
+      caminho, agora = 1_000_100.0)
+    check lerCacheFontes(caminho, agora = 1_000_100.0).len == 1
+    gravarCacheFontes(caminho, fraca, agora = 1_000_000.0)
+    check not cacheMarcadoCoberturaVazia(
+      caminho, agora = 1_000_100.0)
+
+  test "ciclo156: agente -sor/-dor casa verbo da mesma raiz":
+    let conversor = Fonte(
+      titulo: "Converter Temperatura",
+      url: "https://exemplo.invalid/converter-temperatura",
+      trecho: "temperatura: converta entre unidades como " &
+              "graus Celsius, Fahrenheit e Kelvin")
+    check filtrarFontesCobertura(
+      @[conversor], "conversor temperatura").len == 1
+    # Conversa nao e conversor: prefixo sem o t do verbo.
+    let conversa = Fonte(
+      titulo: "Conversa sobre temperatura",
+      url: "https://exemplo.invalid/conversa",
+      trecho: "uma conversa sobre a temperatura do dia")
+    check filtrarFontesCobertura(
+      @[conversa], "conversor temperatura").len == 0
+    let calculadora = Fonte(
+      titulo: "Calcular juros compostos",
+      url: "https://exemplo.invalid/juros",
+      trecho: "calcule os juros compostos do financiamento")
+    check filtrarFontesCobertura(
+      @[calculadora], "calculadora juros").len == 1
+
+  test "ciclo157: marcador de vazio vale 1h, nao o TTL":
+    let dir = getTempDir() / "corretor-cego-ciclo157"
+    createDir(dir)
+    let caminho = dir / "fontes.json"
+    gravarCacheFontes(caminho, @[Fonte(
+      titulo: "AquaRio", url: "https://exemplo.invalid/a",
+      trecho: "aquario marinho")],
+      agora = 1_000_000.0, coberturaVazia = true)
+    check cacheMarcadoCoberturaVazia(
+      caminho, agora = 1_000_000.0 + 3599.0)
+    check not cacheMarcadoCoberturaVazia(
+      caminho, agora = 1_000_000.0 + 3601.0)
+    # Fonte em si continua no cache pelo TTL de 6h.
+    check lerCacheFontes(
+      caminho, agora = 1_000_000.0 + 3601.0).len == 1
+
+  test "ciclo158: trecho curto focado quebra exclusividade":
+    let molde = "ESCOPO / CENA\n- <itens>\n\nINTERFACES\n"
+    let doc = prePreencherEscopo(molde, @[
+      Fonte(titulo: "Jogos Online Gratis",
+            url: "https://exemplo.invalid/jogos",
+            trecho: "plataforma de jogo de navegador com " &
+                    "jogos online gratuitos sem downloads"),
+      Fonte(titulo: "Jogo eletronico (Wikipedia pt)",
+            url: "https://pt.wikipedia.org/wiki/Jogo_eletronico",
+            trecho: "jogo eletronico e um tipo de jogo no qual " &
+                    "o jogador interage atraves de perifericos " &
+                    "conectados ao aparelho, como controles e " &
+                    "teclado, com imagens enviadas a uma tela. " &
+                    "Os sistemas usados para jogar sao " &
+                    "conhecidos como plataformas, como " &
+                    "computadores, arcades e consoles caseiros.")],
+      "jogo plataforma nim")
+    check "Jogos Online Gratis" in doc
+    check doc.find("Jogos Online Gratis") <
+          doc.find("Jogo eletronico")
+
+  test "ciclo159: consulta de descoberta so p/ assunto composto":
+    check consultaDescoberta("podcast tecnologia") ==
+          "melhores podcast tecnologia"
+    check consultaDescoberta("aquario agua salgada") ==
+          "melhores aquario agua salgada"
+    check consultaDescoberta("xadrez") == ""
+    check consultaDescoberta("melhores podcasts tecnologia") == ""
+    # Fonte da descoberta cobre a consulta original.
+    let lista = Fonte(
+      titulo: "Podcasts sobre tecnologia: os 21 melhores",
+      url: "https://exemplo.invalid/podcasts-tecnologia",
+      trecho: "podcasts sobre tecnologia e inovacao para " &
+              "comecar a ouvir hoje")
+    check filtrarFontesCobertura(
+      @[lista], "podcast tecnologia").len == 1
+
+  test "ciclo161: fatia de prazo nao mata as tentativas seguintes":
+    check prazoParcial(100.0, agora = 0.0) == 50.0
+    # Minimo de 10s: sobra 16 vira fatia 10, nao 8.
+    check prazoParcial(100.0, agora = 84.0) == 94.0
+    # Sobra curta usa tudo; esgotado continua esgotado.
+    check prazoParcial(100.0, agora = 97.0) == 100.0
+    check prazoParcial(100.0, agora = 120.0) == 100.0
+
+  test "ciclo165: orcamento justo entre tentativas":
+    # 5 tentativas no teto de 45: 9s p/ cada uma que travar,
+    # nenhuma mata as seguintes (antes: 22,5/11,25/10/1,25 e
+    # a 2a descoberta morria sem tempo de responder).
+    check prazoParcial(45.0, agora = 0.0, restantes = 5) == 9.0
+    check prazoParcial(45.0, agora = 36.0, restantes = 2) == 40.5
+    # Sobra curta divide igual, sem minimo que roube a outra.
+    check prazoParcial(100.0, agora = 84.0, restantes = 2) == 92.0
+    # Ultima tentativa usa tudo; esgotado continua esgotado.
+    check prazoParcial(100.0, agora = 97.0, restantes = 1) == 100.0
+    check prazoParcial(100.0, agora = 120.0, restantes = 3) == 120.0
+
+  test "ciclo163: descoberta com de e singular":
+    check consultaDescobertaDe("conversor moedas") ==
+          "conversor de moeda"
+    check consultaDescobertaDe("curriculo entregador") ==
+          "curriculo de entregador"
+    check consultaDescobertaDe("podcast tecnologia") ==
+          "podcast de tecnologia"
+    check consultaDescobertaDe("xadrez") == ""
+
+  test "ciclo166: descoberta com cobertura incompleta":
+    # Generica parcial nao bloqueia a descoberta.
+    let servidor = Fonte(
+      titulo: "Servidor (Wikipedia es)",
+      url: "https://es.wikipedia.org/wiki/Servidor",
+      trecho: "servidor http responde requisicoes http")
+    check precisaDescoberta(@[servidor], "servidor http nim")
+    let focada = Fonte(
+      titulo: "Servidor HTTP em Nim",
+      url: "https://exemplo.invalid/servidor-nim",
+      trecho: "servidor http em nim responde requisicoes")
+    check not precisaDescoberta(@[focada], "servidor http nim")
+    check precisaDescoberta(@[], "servidor http nim")
+    # Unidade apos numero nao e assunto, mas quantidade sem
+    # mencao descobre (ciclo 169): marmita generica nao
+    # prova "1800 calorias"; a focada que menciona, sim.
+    let marmita = Fonte(
+      titulo: "Marmita (Wikipedia pt)",
+      url: "https://pt.wikipedia.org/wiki/Marmita",
+      trecho: "marmita e a porcao de comida levada ao trabalho")
+    check precisaDescoberta(
+      @[marmita], "marmita 1800 calorias")
+    let marmitaFocada = Fonte(
+      titulo: "Marmita de 1800 calorias",
+      url: "https://exemplo.invalid/marmita-1800",
+      trecho: "cardapio de marmita com 1800 calorias por dia")
+    check not precisaDescoberta(
+      @[marmitaFocada], "marmita 1800 calorias")
+
+  test "ciclo167: frase da consulta prova o sentido":
+    # Termos espalhados, outro sentido: plano de saude.
+    let saude = Fonte(
+      titulo: "Mudanca de Acomodacao no Plano de Saude",
+      url: "https://exemplo.invalid/plano-saude",
+      trecho: "mudar a acomodacao do plano de saude de " &
+              "enfermaria para apartamento e a carencia")
+    check paresFraseConsulta(
+      saude, "plano mudanca apartamento") == 0
+    check precisaDescoberta(
+      @[saude], "plano mudanca apartamento")
+    let focada = Fonte(
+      titulo: "Plano de mudanca de apartamento: checklist",
+      url: "https://exemplo.invalid/mudanca-apartamento",
+      trecho: "planeje a mudanca de apartamento com caixas")
+    check paresFraseConsulta(
+      focada, "plano mudanca apartamento") >= 1
+    check not precisaDescoberta(
+      @[focada], "plano mudanca apartamento")
+    let doc = prePreencherEscopo(
+      "ESCOPO / CENA\n- <itens>\n", @[saude, focada],
+      "plano mudanca apartamento")
+    check doc.find("mudanca-apartamento") <
+          doc.find("plano-saude")
+
+  test "ciclo168: descoberta por subconsulta longa":
+    check consultaDescobertaSub(
+      "castelo rei rainha principe") == "castelo rei rainha"
+    check consultaDescobertaSub("castelo rei rainha") == ""
+    # Obrigatorio fora da subconsulta cancela a descoberta.
+    check consultaDescobertaSub(
+      "aquario 40 litros betta") == ""
+    let castelo = Fonte(
+      titulo: "Castelo do Rei",
+      url: "https://exemplo.invalid/castelo-rei",
+      trecho: "o castelo do rei e onde o rei e o principe " &
+              "vivem com a rainha")
+    check filtrarFontesCobertura(
+      @[castelo], "castelo rei rainha principe").len == 1
+
+  test "ciclo169: especifico sem mencao descobre":
+    let dicionario = Fonte(
+      titulo: "Corrida - Merriam-Webster",
+      url: "https://exemplo.invalid/corrida",
+      trecho: "the meaning of corrida is bullfight")
+    check precisaDescoberta(@[dicionario], "corrida 5 km")
+    let focada = Fonte(
+      titulo: "Corrida de 5 km para iniciantes",
+      url: "https://exemplo.invalid/corrida-5km",
+      trecho: "treino de corrida de 5 km em 8 semanas")
+    check not precisaDescoberta(@[focada], "corrida 5 km")
+
+  test "ciclo170: boilerplate social nao abre ESCOPO":
+    let social = Fonte(
+      titulo: "Marmita fitness barata",
+      url: "https://exemplo.invalid/marmita-social",
+      trecho: "157 Followers, 50 Following, 66 Posts - " &
+              "marmita fitness barata no instagram")
+    let focada = Fonte(
+      titulo: "Marmita fitness barata da semana",
+      url: "https://exemplo.invalid/marmita-focada",
+      trecho: "marmita fitness barata com frango e legumes")
+    let doc = prePreencherEscopo(
+      "ESCOPO / CENA\n- <itens>\n", @[social, focada],
+      "marmita fitness barata")
+    check doc.find("marmita-focada") <
+          doc.find("marmita-social")
+
+  test "ciclo171: cache parcial sem marcador e miss":
+    let generica = @[Fonte(
+      titulo: "Servidor (Wikipedia es)",
+      url: "https://es.wikipedia.org/wiki/Servidor",
+      trecho: "servidor http responde requisicoes http")]
+    check not cacheServeConsulta(
+      generica, "servidor http nim", false)
+    check cacheServeConsulta(
+      generica, "servidor http nim", true)
+    let focada = @[Fonte(
+      titulo: "Servidor HTTP em Nim",
+      url: "https://exemplo.invalid/servidor-nim",
+      trecho: "servidor http em nim responde requisicoes")]
+    check cacheServeConsulta(
+      focada, "servidor http nim", false)
+    # Rede vazia nao apaga o fato fraco do cache parcial.
+    check escolherFontesRedeOuCache(
+      @[], generica, "servidor http nim") == generica
+    check escolherFontesRedeOuCache(
+      focada, generica, "servidor http nim") == focada
+
+  test "ciclo172: frase composta vence homonimo do principal":
+    # "editor texto nim": assunto so "nim" (editor/texto
+    # genericos) e "Nim (jogo)" encerrava a Wikipedia;
+    # "Editor de texto" prova pela frase composta.
+    check escolherTituloWiki("editor texto nim",
+            @[("Nim (jogo)", "jogo matematico para dois jogadores"),
+              ("Editor de texto",
+               "aplicativo de edicao de arquivos de texto")]) ==
+          "Editor de texto"
+    let jogo = Fonte(titulo: "Nim (jogo) (Wikipedia pt)",
+      url: "https://pt.wikipedia.org/wiki/Nim_(jogo)",
+      trecho: "jogo matematico para dois jogadores")
+    let editor = Fonte(titulo: "Editor de texto (Wikipedia pt)",
+      url: "https://pt.wikipedia.org/wiki/Editor_de_texto",
+      trecho: "aplicativo de edicao de arquivos de texto")
+    check not coberturaCompletaWiki(jogo, "editor texto nim")
+    check melhorCandidatoWiki(@[jogo, editor],
+      "editor texto nim") == @[editor]
+    check melhorCandidatoWiki(@[], "editor texto nim").len == 0
+    # Cobertura total encerra; assunto com frase tambem.
+    let focada = Fonte(titulo: "Servidor HTTP (Wikipedia pt)",
+      url: "https://exemplo.invalid/http",
+      trecho: "servidor http em nim responde requisicoes")
+    check coberturaCompletaWiki(focada, "servidor http nim")
+    let mudanca = Fonte(titulo: "Mudanca de apartamento",
+      url: "https://exemplo.invalid/mudanca",
+      trecho: "mudanca de apartamento sem estresse")
+    check coberturaCompletaWiki(mudanca,
+      "plano mudanca apartamento")
+    # E a frase composta abre o ESCOPO (cobertura do
+    # assunto era 0: so "nim" conta).
+    check filtrarFontesCobertura(@[editor],
+      "editor texto nim").len == 1
+    let video = Fonte(titulo: "Editor de video (Wikipedia pt)",
+      url: "https://pt.wikipedia.org/wiki/Editor_de_video",
+      trecho: "aplicativo de edicao de video")
+    check filtrarFontesCobertura(@[video],
+      "editor texto nim").len == 0
+
+  test "ciclo173: fato prefere frase do principal a definicao":
+    let truck = Fonte(
+      titulo: "Food truck (Wikipedia pt)",
+      url: "https://pt.wikipedia.org/wiki/Food_truck",
+      trecho: "Food truck e um veiculo que transporta e " &
+              "vende comida. Alguns servem refeicoes " &
+              "especificas, como tacos, kebab, hamburguer " &
+              "e comida chinesa.")
+    let fato = fatoDoEscopo(truck, "food truck hamburguer")
+    check "hamburguer" in fato
+    check "veiculo" notin fato
+    # Principal ja na 1a frase: comeco fica.
+    let bolo = Fonte(
+      titulo: "Bolo de cenoura (Wikipedia pt)",
+      url: "https://pt.wikipedia.org/wiki/Bolo",
+      trecho: "O bolo de cenoura com chocolate e classico. " &
+              "A cobertura de chocolate vai por cima.")
+    check "classico" in
+      fatoDoEscopo(bolo, "bolo cenoura chocolate")
+
+  test "ciclo174: entidade de 2 capitalizadas sem contexto fora":
+    let jornal = Fonte(
+      titulo: "Jornal Pequeno (Wikipedia pt)",
+      url: "https://pt.wikipedia.org/wiki/Jornal_Pequeno",
+      trecho: "jornal de grande circulacao no Recife, " &
+              "nascido no seculo XIX")
+    check filtrarFontesCobertura(@[jornal],
+      "horta apartamento pequeno").len == 0
+    # Titulo em caixa de frase continua provando.
+    let pomodoro = Fonte(
+      titulo: "Tecnica pomodoro (Wikipedia pt)",
+      url: "https://pt.wikipedia.org/wiki/Tecnica_pomodoro",
+      trecho: "metodo de gerenciamento de tempo")
+    check filtrarFontesCobertura(@[pomodoro],
+      "relogio pomodoro nim").len == 1
+    # Entidade reprovada nao encerra a busca Wikipedia.
+    let operacao = Fonte(
+      titulo: "Operacao Castelo de Areia (Wikipedia pt)",
+      url: "https://pt.wikipedia.org/wiki/Operacao",
+      trecho: "operacao da Policia Federal em 2009")
+    check not coberturaCompletaWiki(operacao, "castelo areia")
+
+  test "ciclo175: espanhol na URL nao abre ESCOPO havendo pt":
+    let es = Fonte(
+      titulo: "Lista de compras para la semana",
+      url: "https://exemplo-es.invalid/es/lista-compras",
+      trecho: "lista de compras para la semana completa")
+    let pt = Fonte(
+      titulo: "Lista de compras da semana",
+      url: "https://exemplo.invalid/lista-compras-semana",
+      trecho: "lista de compras da semana completa")
+    check fonteEspanholUrl(es)
+    check not fonteEspanholUrl(pt)
+    check fonteEspanholUrl(Fonte(titulo: "Servidor",
+      url: "https://es.wikipedia.org/wiki/Servidor",
+      trecho: "servidor"))
+    let doc = prePreencherEscopo(
+      "ESCOPO / CENA\n- <itens>\n", @[es, pt],
+      "lista compras semana")
+    # Ciclo 185: espanhol sai do ESCOPO havendo pt.
+    check doc.find("da semana completa") >= 0 and
+      doc.find("para la semana") < 0
+    # Espanhol sem marcador na URL, pelo texto.
+    let esTexto = Fonte(
+      titulo: "Lista de la compra semanal",
+      url: "https://exemplo.invalid/lista-compra-semanal",
+      trecho: "lista de la compra semanal organizada y " &
+              "completa para ahorrar tiempo y dinero en " &
+              "el supermercado con ejemplos")
+    check fonteEspanholUrl(esTexto)
+    check precisaDescoberta(@[esTexto],
+      "lista compras semana")
+    check not precisaDescoberta(@[pt],
+      "lista compras semana")
+
+  test "ciclo176: pagina de ideias nao abre ESCOPO":
+    let pin = Fonte(
+      titulo: "Site De Barbearia - Pinterest",
+      url: "https://br.pinterest.com/ideas/site-barbearia",
+      trecho: "Encontre e salve ideias sobre site de " &
+              "barbearia no Pinterest")
+    let focada = Fonte(
+      titulo: "Site para Barbearia com Agenda",
+      url: "https://exemplo.invalid/site-barbearia",
+      trecho: "site de barbearia com servicos, precos e " &
+              "agendamento na mesma pagina")
+    let doc = prePreencherEscopo(
+      "ESCOPO / CENA\n- <itens>\n", @[pin, focada],
+      "site barbearia")
+    check doc.find("agendamento") >= 0 and
+      doc.find("agendamento") < doc.find("Pinterest")
+
+  test "ciclo177: principal so no fim do trecho nao prova":
+    let casa = Fonte(
+      titulo: "Treino para iniciantes em casa - YouTube",
+      url: "https://exemplo.invalid/treino-casa",
+      trecho: "Iniciantes, um treino para quem esta " &
+              "comecando a treinar em casa sem material, " &
+              "com exercicios de forca e mobilidade para " &
+              "o corpo todo em poucos minutos por dia. " &
+              repeat("veja tambem outros videos ", 12) &
+              "treino de natacao para iniciantes")
+    check filtrarFontesCobertura(@[casa],
+      "treino natacao iniciantes").len == 0
+    let piscina = Fonte(
+      titulo: "Natacao para iniciantes: treinos na piscina",
+      url: "https://exemplo.invalid/natacao",
+      trecho: "treino de natacao para iniciantes com " &
+              "aquecimento e serie principal")
+    check filtrarFontesCobertura(@[piscina],
+      "treino natacao iniciantes").len == 1
+
+  test "ciclo178: titulo wiki sem assunto nao prova":
+    let capitu = Fonte(
+      titulo: "Capitu (filme) (Wikipedia pt)",
+      url: "https://pt.wikipedia.org/wiki/Capitu_(filme)",
+      trecho: "longa-metragem brasileiro baseado em " &
+              "Dom Casmurro, de Machado de Assis")
+    check filtrarFontesCobertura(@[capitu],
+      "resumo livro dom casmurro").len == 0
+    let livro = Fonte(
+      titulo: "Dom Casmurro (Wikipedia pt)",
+      url: "https://pt.wikipedia.org/wiki/Dom_Casmurro",
+      trecho: "romance de Machado de Assis publicado " &
+              "em 1899")
+    check filtrarFontesCobertura(@[livro],
+      "resumo livro dom casmurro").len == 1
+
+  test "ciclo179: espanhol fora havendo cobertura pt":
+    let esMx = Fonte(
+      titulo: "Plantillas de lista del super",
+      url: "https://exemplo.invalid/es_mx/listas/" &
+           "supermercado/",
+      trecho: "plantillas de listas de compras para " &
+              "el supermercado")
+    let pt = Fonte(
+      titulo: "Lista de compras de supermercado",
+      url: "https://exemplo.invalid/lista-compras",
+      trecho: "lista de compras de supermercado " &
+              "completa e economica")
+    check fonteEspanholUrl(esMx)
+    let mista = filtrarFontesCobertura(@[esMx, pt],
+      "lista de compras supermercado")
+    check mista.len == 1 and
+      mista[0].url == pt.url
+    # So espanhol continua fallback.
+    check filtrarFontesCobertura(@[esMx],
+      "lista de compras supermercado").len == 1
+
+  test "ciclo180: hospedagem homonima nao prova":
+    let anuncio = Fonte(
+      titulo: "Castelo de areia, Praia Grande " &
+              "(precos atualizados 2027)",
+      url: "https://exemplo.invalid/hotel/castelo",
+      trecho: "Castelo de areia conta com acomodacao " &
+              "com varanda. Este apartamento tem 4 " &
+              "quartos separados e 4 banheiros")
+    check filtrarFontesCobertura(@[anuncio],
+      "castelo de areia praia").len == 0
+    # Quem pede hospedagem mantem o anuncio.
+    check filtrarFontesCobertura(@[anuncio],
+      "hotel castelo areia praia").len == 1
+    let fato = Fonte(
+      titulo: "Castelo de areia: ferramentas e agua",
+      url: "https://exemplo.invalid/castelo-areia",
+      trecho: "o que faz um castelo de areia parar " &
+              "em pe na praia: quanta agua usar")
+    check filtrarFontesCobertura(@[fato],
+      "castelo de areia praia").len == 1
+
+  test "ciclo181: dicionario nao prova consulta composta":
+    let dic = Fonte(
+      titulo: "CORRIDA Definition & Meaning - " &
+              "Merriam-Webster",
+      url: "https://exemplo.invalid/dictionary/corrida",
+      trecho: "The meaning of CORRIDA is bullfight")
+    check filtrarFontesCobertura(@[dic],
+      "corrida 5km iniciantes").len == 0
+    let trad = Fonte(
+      titulo: "Corrida | Spanish to English Translation",
+      url: "https://exemplo.invalid/translate/corrida",
+      trecho: "Translate Corrida. See translations")
+    check filtrarFontesCobertura(@[trad],
+      "corrida 5km iniciantes").len == 0
+    # Quem pede definicao mantem o dicionario.
+    let dicPt = Fonte(
+      titulo: "Corrida: definicao e significado",
+      url: "https://exemplo.invalid/dicionario/corrida",
+      trecho: "definicao de corrida: ato de correr; " &
+              "significado e sinonimos")
+    check filtrarFontesCobertura(@[dicPt],
+      "corrida definicao significado").len == 1
+    let treino = Fonte(
+      titulo: "Treino corrida 5km para iniciantes",
+      url: "https://exemplo.invalid/treino-5km",
+      trecho: "plano de corrida 5km para iniciantes " &
+              "em 8 semanas")
+    check filtrarFontesCobertura(@[treino],
+      "corrida 5km iniciantes").len == 1
+
+  test "ciclo182: fato sindicado nao repete":
+    let trecho = "assim como qualquer fruta a manga " &
+      "traz beneficios para a saude com vitaminas"
+    let a = Fonte(titulo: "Manga vitaminas",
+      url: "https://a.invalid/manga", trecho: trecho)
+    let b = Fonte(titulo: "Manga vitaminas",
+      url: "https://b.invalid/manga", trecho: trecho)
+    let c = Fonte(titulo: "Manga fruta",
+      url: "https://c.invalid/manga",
+      trecho: "a manga e fruta tropical rica em " &
+              "vitamina c e fibras alimentares")
+    let r = filtrarFontesCobertura(@[a, b, c],
+      "manga fruta vitaminas")
+    check r.len == 2 and r[0].url == a.url and
+      r[1].url == c.url
+
+  test "ciclo183: listagem de marketplace nao e fato":
+    let vitrine = Fonte(
+      titulo: "Rede varanda descanso - Mercado Livre",
+      url: "https://exemplo.invalid/rede-varanda",
+      trecho: "Frete gratis no dia Compre ja Rede " &
+              "Varanda Descanso parcelado sem juros " &
+              "ofertas e promocoes")
+    check filtrarFontesCobertura(@[vitrine],
+      "rede descanso varanda").len == 0
+    check filtrarFontesCobertura(@[vitrine],
+      "rede descanso varanda oferta").len == 1
+    let fato = Fonte(
+      titulo: "Rede de descanso na varanda: dicas",
+      url: "https://exemplo.invalid/rede-dicas",
+      trecho: "como instalar rede de descanso na " &
+              "varanda com seguranca e conforto")
+    check filtrarFontesCobertura(@[fato],
+      "rede descanso varanda").len == 1
+
+  test "ciclo184: espanhol sem marcador pelo pronome":
+    let es = Fonte(
+      titulo: "Velas Aromaticas Artesanales",
+      url: "https://exemplo.invalid/collections/velas",
+      trecho: "Descubre toda nuestra coleccion de " &
+              "velas aromaticas artesanales hechas a " &
+              "mano una por una por nosotros")
+    check fonteEspanholUrl(es)
+    let pt = Fonte(
+      titulo: "Velas aromaticas artesanais",
+      url: "https://exemplo.invalid/vela-aromatica",
+      trecho: "velas aromaticas artesanais em cera " &
+              "de coco para perfumar a casa")
+    check not fonteEspanholUrl(pt)
+    let mista = filtrarFontesCobertura(@[es, pt],
+      "vela aromatica artesanal")
+    check mista.len == 1 and mista[0].url == pt.url
+
+  test "ciclo185: espanhol fora do ESCOPO havendo pt":
+    let es = Fonte(
+      titulo: "Velas Aromaticas Artesanales",
+      url: "https://es.invalid/collections/velas",
+      trecho: "Descubre toda nuestra coleccion de " &
+              "velas aromaticas artesanales hechas a " &
+              "mano una por una por nosotros")
+    let pt = Fonte(
+      titulo: "Velas aromaticas artesanais",
+      url: "https://pt.invalid/vela-aromatica",
+      trecho: "velas aromaticas artesanais em cera " &
+              "de coco para perfumar a casa")
+    let doc = prePreencherEscopo(
+      "ESCOPO / CENA\n- <itens>\n", @[es, pt],
+      "vela aromatica artesanal")
+    check doc.find("cera de coco") >= 0
+    check doc.find("nuestra") < 0
+    # Vitrine com cupom/vendidos tambem nao e fato.
+    let vitrine = Fonte(
+      titulo: "Rede descanso varanda artesanal",
+      url: "https://loja.invalid/rede",
+      trecho: "rede descanso varanda 25 vendidos " &
+              "cupom 30 off frete gratis")
+    check filtrarFontesCobertura(@[vitrine],
+      "rede descanso varanda").len == 0
+
+  test "ciclo186: descoberta guia e janela alargada":
+    check consultaDescobertaGuia(
+      "corrida 5km iniciantes") ==
+      "como fazer corrida 5km iniciantes"
+    check consultaDescobertaGuia(
+      "castelo de areia praia") ==
+      "como fazer castelo areia praia"
+    check consultaDescobertaGuia("xadrez") == ""
+    check consultaDescobertaGuia(
+      "como fazer horta apartamento") == ""
+    check consultaDescobertaGuia(
+      "guia corrida iniciantes") == ""
+    # Janela da descoberta: 3x o maximo, piso 15, teto 30.
+    check janelaDescoberta(5) == 15
+    check janelaDescoberta(1) == 15
+    check janelaDescoberta(10) == 30
+    check janelaDescoberta(20) == 30
+    # Fonte da forma guia cobre a consulta original;
+    # listagem da mesma busca continua fora.
+    let guia = Fonte(
+      titulo: "Como treinar para 5km: plano para iniciantes",
+      url: "https://exemplo.invalid/guia-5km",
+      trecho: "plano de corrida de 5km para iniciantes " &
+              "em 8 semanas, tres treinos por semana")
+    check filtrarFontesCobertura(
+      @[guia], "corrida 5km iniciantes").len == 1
+    check not precisaDescoberta(
+      @[guia], "corrida 5km iniciantes")
+
+  test "ciclo187: espanhol e/o e marketplace pelo host":
+    # Trecho es completo da sonda sem cache: "e"/"o"
+    # tambem sao espanhol e nao empatam mais a conta.
+    let es = Fonte(
+      titulo: "Velas Aromaticas Artesanales",
+      url: "https://exemplo.invalid/collections/velas",
+      trecho: "Descubre aqui toda nuestra coleccion de " &
+              "velas aromaticas artesanales, hechas a " &
+              "mano una por una por nosotros, naturales, " &
+              "empleando cera de soja completamente " &
+              "natural e incorporando esencias de " &
+              "origen organico, libres de cualquier " &
+              "componente quimico nocivo o sustancias")
+    check fonteEspanholUrl(es)
+    let pt = Fonte(
+      titulo: "Velas aromaticas artesanais",
+      url: "https://exemplo.invalid/vela-aromatica",
+      trecho: "velas aromaticas artesanais em cera " &
+              "de coco e soja para perfumar a casa")
+    check not fonteEspanholUrl(pt)
+    # Listagem de marketplace pelo host, mesmo com 1
+    # marcador so; quem pede compra mantem.
+    let etsy = Fonte(
+      titulo: "Vela Aromatica - Etsy",
+      url: "https://www.etsy.com/market/vela_aromatica",
+      trecho: "Many of the vela aromatica, sold by " &
+              "the shops on Etsy, qualify for included " &
+              "shipping, such as vela artesanal")
+    check filtrarFontesCobertura(@[etsy],
+      "vela aromatica artesanal").len == 0
+    check filtrarFontesCobertura(@[etsy],
+      "vela aromatica artesanal preco").len == 1
+    let doc = prePreencherEscopo(
+      "ESCOPO / CENA\n- <itens>\n", @[etsy, es, pt],
+      "vela aromatica artesanal")
+    check doc.find("cera de coco") >= 0
+    check doc.find("nuestra") < 0
+    check doc.find("Etsy") < 0
+
+  test "ciclo188: DDG guia e Wikipedia ultimo recurso":
+    check consultaDdgDescoberta(
+      "corrida 5km iniciantes") ==
+      "como fazer corrida 5km iniciantes"
+    check consultaDdgDescoberta("xadrez") == "xadrez"
+    check consultaDdgDescoberta(
+      "como fazer horta apartamento") ==
+      "como fazer horta apartamento"
+    let dicionario = Fonte(
+      titulo: "CORRIDA Definition & Meaning",
+      url: "https://exemplo.invalid/dictionary/corrida",
+      trecho: "the meaning of corrida is bullfight")
+    check precisaWikiFallback(
+      @[dicionario], "corrida 5km iniciantes", false)
+    check precisaWikiFallback(
+      @[], "corrida 5km iniciantes", false)
+    # Profunda ja soma Wikipedia; com cobertura, nao.
+    check not precisaWikiFallback(
+      @[dicionario], "corrida 5km iniciantes", true)
+    let focada = Fonte(
+      titulo: "Corrida de 5km para iniciantes",
+      url: "https://exemplo.invalid/corrida-5km",
+      trecho: "treino de corrida de 5km para iniciantes")
+    check not precisaWikiFallback(
+      @[focada], "corrida 5km iniciantes", false)
+
+  test "ciclo189: varejo nao e fato":
+    # Regua 3 sem cache: categoria de loja de varejo
+    # abria o ESCOPO de "teclado mecanico switch
+    # silencioso" (preco+oferta, host de varejo).
+    let pichau = Fonte(
+      titulo: "Teclado gamer Mecanico com Switch | Pichau",
+      url: "https://www.pichau.com.br/perifericos/teclado",
+      trecho: "modelos de teclado mecanico gamer pelo " &
+              "menor preco, switches de alta performance, " &
+              "confira ofertas")
+    check filtrarFontesCobertura(@[pichau],
+      "teclado mecanico switch silencioso").len == 0
+    check filtrarFontesCobertura(@[pichau],
+      "teclado mecanico switch preco").len == 1
+    # Categoria de varejo sem marcador no trecho tambem
+    # fora pelo host; guia do assunto continua dentro.
+    let kabum = Fonte(
+      titulo: "Teclado Gamer Mecanico Switch Red | KaBuM!",
+      url: "https://www.kabum.com.br/perifericos/teclado-gamer",
+      trecho: "encontre teclado gamer mecanico, optico " &
+              "e magnetico, modelos rgb e layout abnt2")
+    check filtrarFontesCobertura(@[kabum],
+      "teclado mecanico switch silencioso").len == 0
+    let guia = Fonte(
+      titulo: "Switch silencioso em teclado mecanico",
+      url: "https://exemplo.invalid/switch-silencioso",
+      trecho: "switch silencioso reduz o ruido do " &
+              "teclado mecanico sem perder a resposta")
+    check filtrarFontesCobertura(@[guia],
+      "teclado mecanico switch silencioso").len == 1
+
+  test "ciclo190: wiki primeiro termo do assunto":
+    let terrario = Fonte(
+      titulo: "Terrario (Wikipedia pt)",
+      url: "https://pt.wikipedia.org/wiki/Terrario",
+      trecho: "terrario e um recipiente de vidro " &
+              "onde se cultivam plantas")
+    check tituloPrimeiroTermoAssunto(
+      terrario, "terrario suculentas vidro")
+    # Cobertura do ESCOPO aceita o artigo de contexto.
+    check filtrarFontesCobertura(@[terrario],
+      "terrario suculentas vidro").len == 1
+    let quixote = Fonte(
+      titulo: "Dom Quixote (Wikipedia pt)",
+      url: "https://pt.wikipedia.org/wiki/Dom_Quixote",
+      trecho: "dom quixote e um romance de cavalaria")
+    check not tituloPrimeiroTermoAssunto(
+      quixote, "resumo livro dom casmurro")
+
+  test "ciclo191: guia antes do de nas descobertas":
+    # Regua 3 sem cache: a guia achava a fonte focada
+    # (terrario/ukulele na profunda) mas rodava depois
+    # do "de" e chegava sem fatia na rapida.
+    check ordemDescobertas(
+      "terrario suculentas vidro")[0] ==
+      "como fazer terrario suculentas vidro"
+    check ordemDescobertas(
+      "terrario suculentas vidro")[1] ==
+      "terrario de suculenta vidro"
+    check ordemDescobertas(
+      "conversor moedas")[0] ==
+      "como fazer conversor moedas"
+    check ordemDescobertas(
+      "conversor moedas")[1] == "conversor de moeda"
+    # Sem forma guia (intencao ja no pedido), o "de"
+    # continua primeiro; 1 termo nao descobre nada.
+    check ordemDescobertas(
+      "como fazer horta apartamento")[0] ==
+      consultaDescobertaDe(
+        "como fazer horta apartamento")
+    check ordemDescobertas("xadrez").len == 0
+    # Subconsulta segue depois, sem duplicar forma
+    # vazia. Ciclo 203: "melhores" fora (ver teste).
+    let ordem = ordemDescobertas(
+      "castelo rei rainha principe")
+    check ordem[0] ==
+      "como fazer castelo rei rainha principe"
+    check ordem[^1] == "castelo rei rainha"
+    check ordem.len == 3
+
+  test "ciclo192: fatia da Wikipedia fallback peso 2":
+    # Bing + outro mercado + descobertas + DDG + wiki
+    # peso 2 (busca + extrato): a fatia dela no teto
+    # padrao dobra de ~6s p/ ~11s reservados.
+    # Ciclo 194: DDG tambem peso 2 (ver teste dele).
+    check tentativasBusca(3) == 8
+    check tentativasBusca(0) == 5
+    check tentativasBusca(4) == 9
+    check prazoParcial(45.0, agora = 0.0,
+      restantes = tentativasBusca(3)) == 5.625
+    # DDG com 1/3 do que sobra deixa 2/3 p/ a wiki.
+    check prazoParcial(45.0, agora = 30.0,
+      restantes = 3) == 35.0
+    check restanteSegundos(45.0, agora = 35.0) == 10.0
+
+  test "ciclo193: DDG guia br-pt antes das descobertas":
+    # Locale pt-BR fixo na URL do lite.
+    check urlDdg("origami tsuru papel").startsWith(
+      "https://lite.duckduckgo.com/lite/?q=origami")
+    check urlDdg("origami tsuru papel").endsWith(
+      "&kl=br-pt")
+    # Cobertura vazia apos os mercados chama o DDG;
+    # fonte focada ja presente nao gasta a rede.
+    let lixo = Fonte(
+      titulo: "Assinatura Eletronica - Governo Digital",
+      url: "https://www.gov.br/assinatura",
+      trecho: "validade da assinatura eletronica")
+    check precisaDdg(
+      @[lixo], "ukulele acordes iniciantes")
+    check precisaDdg(
+      @[], "ukulele acordes iniciantes")
+    let focada = Fonte(
+      titulo: "Acordes de Ukulele para Iniciantes",
+      url: "https://exemplo.invalid/ukulele-acordes",
+      trecho: "os primeiros acordes de ukulele para " &
+              "iniciantes sao C, Am, F e G")
+    check not precisaDdg(
+      @[focada], "ukulele acordes iniciantes")
+    # Fonte focada do DDG cobre a consulta original.
+    check filtrarFontesCobertura(
+      @[focada], "ukulele acordes iniciantes").len == 1
+
+  test "ciclo194: DDG peso 2 na fatia do prazo":
+    # Fatia com peso: 2/7 da sobra de 35s = 10s p/ o
+    # DDG, contra 5s da fatia simples que morria no
+    # timeout (compostagem/aquaponia sem cache).
+    check prazoParcial(45.0, agora = 10.0,
+      restantes = 7, peso = 2) == 20.0
+    check prazoParcial(45.0, agora = 10.0,
+      restantes = 7) == 15.0
+    # Peso padrao continua 1: fatias antigas iguais.
+    check prazoParcial(45.0, agora = 0.0,
+      restantes = 5, peso = 1) == 9.0
+
+  test "ciclo195: titulo wiki primeiro termo escolhe":
+    # Snippet sem o 2o termo: artigo de contexto certo
+    # entra pela escolha do titulo, nao so no ESCOPO.
+    check escolherTituloWiki(
+      "compostagem minhocario apartamento",
+      @[("Compostagem",
+         "compostagem e o processo biologico de " &
+         "decomposicao da materia organica")]) ==
+      "Compostagem"
+    check escolherTituloWiki(
+      "aquaponia tilapia alface",
+      @[("Aquaponia",
+         "aquaponia e um sistema de producao de " &
+         "alimentos que combina peixes e plantas")]) ==
+      "Aquaponia"
+    # Titulo de outro assunto continua barrado.
+    check escolherTituloWiki(
+      "resumo livro dom casmurro",
+      @[("Dom Quixote",
+         "dom quixote e um romance de cavalaria")]) == ""
+    # Cobertura maior continua vencendo o contexto.
+    check escolherTituloWiki(
+      "terrario suculentas vidro",
+      @[("Terrario", "terrario e um recipiente"),
+        ("Terrario de suculentas",
+         "terrario de suculentas em vidro")]) ==
+      "Terrario de suculentas"
+
+  test "ciclo196: segunda forma DDG original":
+    # Ciclo 198: sufixo de locale brasil (ver abaixo).
+    check consultaDdgRetry(
+      "drone filmagem imovel") ==
+      "drone filmagem imovel brasil"
+    check consultaDdgRetry(
+      "costura bainha maquina reta") ==
+      "costura bainha maquina reta brasil"
+    # Guia ja era a original: nao repete a requisicao.
+    check consultaDdgRetry("xadrez") == ""
+    check consultaDdgRetry(
+      "como fazer horta apartamento") == ""
+    # Fonte focada da segunda forma cobre a original.
+    let drone = Fonte(
+      titulo: "Como fazer filmagem de imovel com drone?",
+      url: "https://exemplo.invalid/drone-imovel",
+      trecho: "filmagem de imovel com drone: cenas " &
+              "essenciais para casas e apartamentos")
+    check filtrarFontesCobertura(
+      @[drone], "drone filmagem imovel").len == 1
+    check not precisaDdg(
+      @[drone], "drone filmagem imovel")
+
+  test "ciclo197: cobertura so espanhol busca pt":
+    # Regua 3: ESCOPO do ukulele abria em espanhol
+    # porque retry/Wikipedia so chamavam no vazio.
+    let es = Fonte(
+      titulo: "Acordes de ukulele para principiantes",
+      url: "https://exemplo.invalid/es/ukulele",
+      trecho: "Aprende los acordes esenciales de " &
+              "ukulele que todo principiante necesita, " &
+              "con diagramas de acordes faciles")
+    check coberturaSoEspanhol(
+      @[es], "ukulele acordes iniciantes")
+    check precisaDdg(
+      @[es], "ukulele acordes iniciantes")
+    check precisaWikiFallback(
+      @[es], "ukulele acordes iniciantes", false)
+    check not precisaWikiFallback(
+      @[es], "ukulele acordes iniciantes", true)
+    # Com fonte pt, nao chama de novo.
+    let pt = Fonte(
+      titulo: "Acordes de Ukulele para Iniciantes",
+      url: "https://exemplo.invalid/ukulele-acordes",
+      trecho: "os primeiros acordes de ukulele para " &
+              "iniciantes sao C, Am, F e G")
+    check not coberturaSoEspanhol(
+      @[es, pt], "ukulele acordes iniciantes")
+    check not precisaDdg(
+      @[es, pt], "ukulele acordes iniciantes")
+    check not coberturaSoEspanhol(
+      @[], "ukulele acordes iniciantes")
+
+  test "ciclo198: retry DDG com locale brasil":
+    check consultaDdgRetry(
+      "ukulele acordes iniciantes") ==
+      "ukulele acordes iniciantes brasil"
+    # Brasil ja no pedido nao duplica.
+    check consultaDdgRetry(
+      "viagem brasil praias") ==
+      "viagem brasil praias"
+    check consultaDdgRetry("xadrez") == ""
+
+  test "ciclo199: DDG tambem na cobertura incompleta":
+    # Bing generico cobre o assunto sem a frase do
+    # pedido: descoberta precisa, DDG guia roda antes.
+    let veeam = Fonte(
+      titulo: "Software de backup gratuito - Veeam",
+      url: "https://exemplo.invalid/veeam-backup",
+      trecho: "software de backup para proteger " &
+              "cargas virtuais, fisicas e na nuvem, " &
+              "incluindo Proxmox e VMware")
+    check precisaDdg(
+      @[veeam], "backup fotos nuvem familia")
+    # Cobertura completa com frase nao gasta o DDG.
+    let focada = Fonte(
+      titulo: "Como fazer backup de fotos de familia",
+      url: "https://exemplo.invalid/backup-fotos",
+      trecho: "fazer backup das fotos de familia " &
+              "com nuvem e HD externo, regra 3-2-1")
+    check not precisaDdg(
+      @[focada], "backup fotos nuvem familia")
+
+  test "ciclo200: Wikipedia antes das descobertas":
+    # Cobertura vazia apos DDG guia chama a Wikipedia
+    # ja, com fatia peso 2 das tentativas restantes.
+    check precisaWikiFallback(
+      @[], "impressao 3d filamento pla", false)
+    check prazoParcial(45.0, agora = 20.0,
+      restantes = 5, peso = 2) == 30.0
+    # Artigo wiki de contexto cobre a consulta.
+    let wiki = Fonte(
+      titulo: "Fabrico de filamento fundido " &
+              "(Wikipedia pt)",
+      url: "https://pt.wikipedia.org/wiki/" &
+           "Fabrico_de_filamento_fundido",
+      trecho: "processo de impressao 3d que utiliza " &
+              "filamento continuo de termoplastico")
+    check filtrarFontesCobertura(
+      @[wiki], "impressao 3d filamento pla").len == 1
+    check not precisaWikiFallback(
+      @[wiki], "impressao 3d filamento pla", false)
+
+  test "ciclo201: DDG primeiro com fatia fresca":
+    # Sem fonte nenhuma, DDG guia e a primeira
+    # tentativa e a fatia peso 2 do teto cheio e a
+    # maior: 2/8 de 45s = 11.25s p/ 3 descobertas.
+    check precisaDdg(
+      @[], "pao fermentacao natural levain")
+    check prazoParcial(45.0, agora = 0.0,
+      restantes = tentativasBusca(3), peso = 2) == 11.25
+    # Fonte focada do DDG dispensa o Bing depois.
+    let levain = Fonte(
+      titulo: "Pao levain de fermentacao natural",
+      url: "https://exemplo.invalid/pao-levain",
+      trecho: "pao caseiro preparado com levain, " &
+              "fermentacao natural sem fermento quimico")
+    check not precisaDescoberta(
+      @[levain], "pao fermentacao natural levain")
+
+  test "ciclo202: retry wget com teto curto":
+    check tetoWget(10.0) == 3
+    check tetoWget(2.5) == 2
+    check tetoWget(0.5) == 0
+    check tetoWget(45.0) == 3
+
+  test "ciclo203: descobertas sem melhores Bing":
+    check ordemDescobertas(
+      "podcast tecnologia") ==
+      @["como fazer podcast tecnologia",
+        "podcast de tecnologia"]
+    # Fatia do DDG cresce: 2/7 de 45s com 2 descobertas.
+    check prazoParcial(45.0, agora = 0.0,
+      restantes = tentativasBusca(2), peso = 2) > 12.0
+
+  test "ciclo204: outro mercado Bing fora":
+    # 1 Bing + descobertas + DDG peso 2 + wiki peso 2.
+    check tentativasBusca(2) == 7
+    check tentativasBusca(0) == 5
+
+  test "ciclo205: termo curto especificador obrigatorio":
+    check "nim" in termosCurtosEspecificadores(
+      "programacao nim servidor http")
+    check "mpb" in termosCurtosEspecificadores(
+      "violao dedilhado mpb acordes")
+    # Primeiro termo curto nao vira especificador.
+    check "pao" notin termosCurtosEspecificadores(
+      "pao fermentacao natural levain")
+    # Assunto de 2 nao entra (jogo cobrinha nim).
+    check termosCurtosEspecificadores(
+      "jogo cobrinha nim").len == 0
+    # Fato sem o especificador nao abre o ESCOPO.
+    let python = Fonte(
+      titulo: "Servidor HTTP local no Python",
+      url: "https://exemplo.invalid/servidor-python",
+      trecho: "como criar um servidor http simples " &
+              "em python, programacao web de servidor")
+    check filtrarFontesCobertura(
+      @[python], "programacao nim servidor http").len == 0
+    let nim = Fonte(
+      titulo: "Servidor http em Nim",
+      url: "https://exemplo.invalid/nim-http",
+      trecho: "create a basic http server in nim " &
+              "with asynchttpserver, servidor http")
+    check filtrarFontesCobertura(
+      @[nim], "programacao nim servidor http").len == 1
+
+  test "ciclo206: sigla homonima nao abre o ESCOPO":
+    let aix = Fonte(
+      titulo: "Network Installation Manager - IBM",
+      url: "https://exemplo.invalid/nim-aix",
+      trecho: "O Network Installation Manager (NIM) " &
+              "suporta instalacao sobre o protocolo " &
+              "http, servidor de instalacao AIX")
+    let certo = Fonte(
+      titulo: "Servidor http em Nim",
+      url: "https://exemplo.invalid/nim-http-server",
+      trecho: "create a basic http server in nim " &
+              "with asynchttpserver, servidor http")
+    let doc = prePreencherEscopo(
+      "ESCOPO / CENA\n- <itens>\n", @[aix, certo],
+      "programacao nim servidor http")
+    check doc.find("Servidor http em Nim") >= 0
+    check doc.find("Network Installation") < 0 or
+          doc.find("Servidor http em Nim") <
+            doc.find("Network Installation")
+
+  test "ciclo207: titulo com dominio da loja nao abre ESCOPO":
+    let vitrine = Fonte(
+      titulo: "Vela Aromatica Cera De Soja - Gardenia" &
+              " - lojaexemplo.com.br",
+      url: "https://lojaexemplo.com.br/vela-soja",
+      trecho: "Vela aromatica de cera de soja para " &
+              "perfumar e decorar ambientes e criar " &
+              "momentos de relaxamento, opcao de presente")
+    let guia = Fonte(
+      titulo: "Como fazer vela aromatica de cera de soja",
+      url: "https://guiaexemplo.invalid/vela-soja",
+      trecho: "Derreta a cera de soja, adicione a " &
+              "essencia aromatica e despeje no pote " &
+              "com o pavio centrado para fazer a vela")
+    let doc = prePreencherEscopo(
+      "ESCOPO / CENA\n- <itens>\n", @[vitrine, guia],
+      "vela aromatica cera soja")
+    check doc.find("Como fazer vela") >= 0
+    check doc.find("lojaexemplo") < 0 or
+          doc.find("Como fazer vela") <
+            doc.find("lojaexemplo")
+
+  test "ciclo208: wiki sem resultado nao repete no fim":
+    # Cobertura vazia: wiki do fim so se a cedo nao
+    # respondeu sem artigo (timeout mantem a rede).
+    check precisaWikiFinal(@[], "desenho lapis sombra",
+                           false, false)
+    check not precisaWikiFinal(@[], "desenho lapis sombra",
+                               false, true)
+    check not precisaWikiFinal(@[], "desenho lapis sombra",
+                               true, false)
+
+  test "ciclo209: frase do assunto fora da Wikipedia":
+    let banco = Fonte(
+      titulo: "Banco de madeira para jardim",
+      url: "https://guiaexemplo.invalid/banco-jardim",
+      trecho: "Que tal deixa-lo ainda mais bonito e " &
+              "confortavel, colocando sobre esse movel " &
+              "um assento?! Nosso site trouxe um passo " &
+              "a passo sobre como fazer um banco de " &
+              "madeira para jardim com assento firme.")
+    let fato = fatoDoEscopo(banco,
+                            "banco madeira jardim assento")
+    check "banco de madeira" in fato.toLowerAscii()
+    check "Que tal" notin fato
+
+  test "ciclo210: frase com especificador curto e o fato":
+    let mummy = Fonte(
+      titulo: "Mummy HTTP server for Nim",
+      url: "https://guiaexemplo.invalid/mummy",
+      trecho: "Mummy has been written to maximize " &
+              "performance of your server hardware " &
+              "without compromising happiness. It is " &
+              "a Nim http server library with " &
+              "keep-alive and gzip support.")
+    let fato = fatoDoEscopo(mummy,
+                            "programacao nim servidor http")
+    check "Nim http" in fato
+    check "maximize" notin fato
+
+  test "ciclo211: colecao de loja nao abre o ESCOPO":
+    let vitrine = Fonte(
+      titulo: "Rede de Descanso de Algodao para " &
+              "Sala e Varanda",
+      url: "https://lojaexemplo.com.br/collections/" &
+           "rede-de-descanso",
+      trecho: "A colecao trabalha com algodao e " &
+              "modelos de rede de descanso com " &
+              "varandas trabalhadas em croche")
+    let guia = Fonte(
+      titulo: "Como pendurar rede de descanso na varanda",
+      url: "https://guiaexemplo.invalid/rede-varanda",
+      trecho: "A rede de descanso de algodao na " &
+              "varanda pede ganchos firmes na parede " &
+              "e altura livre do chao para balancar")
+    let doc = prePreencherEscopo(
+      "ESCOPO / CENA\n- <itens>\n", @[vitrine, guia],
+      "rede descanso varanda algodao")
+    check doc.find("Como pendurar rede") >= 0
+    check doc.find("collections") < 0 or
+          doc.find("Como pendurar rede") <
+            doc.find("collections")
+
+  test "ciclo212: nimhttp nao e nim em minuscula":
+    let aix = Fonte(
+      titulo: "Servidor http NIM",
+      url: "https://aixexemplo.invalid/nim-http",
+      trecho: "Os clientes NIM usam o comando " &
+              "nimhttp num servidor http de " &
+              "programacao de instalacao")
+    let certo = Fonte(
+      titulo: "Servidor http em Nim",
+      url: "https://nimexemplo.invalid/http",
+      trecho: "http server in nim servidor " &
+              "programacao com asynchttpserver")
+    let doc = prePreencherEscopo(
+      "ESCOPO / CENA\n- <itens>\n", @[aix, certo],
+      "programacao nim servidor http")
+    check doc.find("Servidor http em Nim") >= 0
+    check doc.find("nimhttp") < 0 or
+          doc.find("Servidor http em Nim") <
+            doc.find("nimhttp")
+
+  test "ciclo213: descricao de video nao abre ESCOPO":
+    let video = Fonte(
+      titulo: "Grafiato textura parede pintura",
+      url: "https://www.youtube.com/watch?v=exemplo",
+      trecho: "Nesse video vamos falar sobre o " &
+              "grafiato, efeito decorativo de " &
+              "parede com textura e pintura")
+    let guia = Fonte(
+      titulo: "Como aplicar grafiato na parede",
+      url: "https://guiaexemplo.invalid/grafiato",
+      trecho: "A pintura de parede com textura " &
+              "de grafiato pede massa aplicada " &
+              "com desempenadeira de aco")
+    let doc = prePreencherEscopo(
+      "ESCOPO / CENA\n- <itens>\n", @[video, guia],
+      "pintura parede textura grafiato")
+    check doc.find("Como aplicar grafiato") >= 0
+    check doc.find("youtube") < 0 or
+          doc.find("Como aplicar grafiato") <
+            doc.find("youtube")
+
 suite "ambiente Windows (cache, UTF-16, rename)":
   test "base do cache por sistema, com separador do sistema":
     # Windows: %LOCALAPPDATA%\corretor-cego; sem LOCALAPPDATA,
