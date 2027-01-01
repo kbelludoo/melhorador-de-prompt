@@ -4707,6 +4707,171 @@ CORTE / NAO-OBJETIVOS
           doc.find("Como aplicar grafiato") <
             doc.find("youtube")
 
+  test "ciclo214: sem o termo pedido nao abre ESCOPO":
+    let semCo2 = Fonte(
+      titulo: "Aquario plantado sem CO2 plantas dicas",
+      url: "https://exemplo.invalid/sem-co2",
+      trecho: "Aquario plantado sem CO2 funciona " &
+              "com iluminacao de 6 a 8 horas")
+    let comCo2 = Fonte(
+      titulo: "Iluminacao de aquario plantado e CO2",
+      url: "https://guiaexemplo.invalid/co2",
+      trecho: "O CO2 pressurizado no aquario " &
+              "plantado acompanha a iluminacao " &
+              "durante as horas de luz")
+    let doc = prePreencherEscopo(
+      "ESCOPO / CENA\n- <itens>\n", @[semCo2, comCo2],
+      "aquario plantado co2 iluminacao")
+    check doc.find("Iluminacao de aquario") >= 0
+    check doc.find("sem CO2") < 0 or
+          doc.find("Iluminacao de aquario") <
+            doc.find("sem CO2")
+    # Quem pede "sem" mantem a fonte da ausencia.
+    let docSem = prePreencherEscopo(
+      "ESCOPO / CENA\n- <itens>\n", @[comCo2, semCo2],
+      "aquario plantado sem co2")
+    check docSem.find("sem CO2") >= 0
+
+  test "ciclo215: subdominio de marketplace nao abre ESCOPO":
+    let lista = Fonte(
+      titulo: "Kit sangria freio hidraulico bicicleta",
+      url: "https://lista.mercadolivre.com.br/" &
+           "kit-sangria-freio-hidraulico-bicicleta",
+      trecho: "Kits de freios para bicicletas mais " &
+              "vendidos, opcoes hidraulicas e sangria")
+    let guia = Fonte(
+      titulo: "Sangria de freio hidraulico bicicleta",
+      url: "https://guiaexemplo.invalid/sangria",
+      trecho: "A sangria de freio hidraulico mantem " &
+              "a bicicleta segura e eficiente")
+    let doc = prePreencherEscopo(
+      "ESCOPO / CENA\n- <itens>\n", @[lista, guia],
+      "bicicleta freio hidraulico sangria")
+    check doc.find("Sangria de freio") >= 0
+    check doc.find("mercadolivre") < 0
+    # Quem pede compra mantem a listagem.
+    let docCompra = prePreencherEscopo(
+      "ESCOPO / CENA\n- <itens>\n", @[lista, guia],
+      "comprar kit sangria freio hidraulico bicicleta")
+    check docCompra.find("mercadolivre") >= 0
+
+  test "ciclo216: wiki final tenta primeiro termo do assunto":
+    # Ciclo 220: demais termos do assunto entram
+    # depois (floracao, vidro, cozinha).
+    check termosWikiFinal(
+      "orquidea floracao rega substrato") ==
+      @["substrato", "orquidea", "floracao"]
+    check termosWikiFinal(
+      "terrario suculentas vidro") ==
+      @["suculenta", "terrario"]
+    # Principal ja e o primeiro: sem repetir.
+    check termosWikiFinal(
+      "temporizador cozinha nim") ==
+      @["temporizador"]
+    check termosWikiFinal("nim") == newSeq[string]()
+    # Especificador do meio (ciclo 220, arduino):
+    # principal temperatura, primeiro eletronica,
+    # depois arduino e sensor na ordem do pedido.
+    check termosWikiFinal(
+      "eletronica arduino sensor temperatura") ==
+      @["temperatura", "eletronica", "arduino",
+        "sensor"]
+
+  test "ciclo217: preco monetario nao abre ESCOPO":
+    let loja = Fonte(
+      titulo: "Kits Sangria freio hidraulico bicicleta",
+      url: "https://lojaexemplo.invalid/kits-sangria",
+      trecho: "Kit para Sangria de Freio Hidraulico " &
+              "Shimano R$ 629,00 R$ 566,10 ou 20x " &
+              "de R$ 31,45 Sem juros bicicleta")
+    let guia = Fonte(
+      titulo: "Sangria de freio hidraulico bicicleta",
+      url: "https://guiaexemplo.invalid/sangria",
+      trecho: "A sangria de freio hidraulico mantem " &
+              "a bicicleta segura e eficiente")
+    check loja.temPrecoMonetario
+    check not guia.temPrecoMonetario
+    let doc = prePreencherEscopo(
+      "ESCOPO / CENA\n- <itens>\n", @[loja, guia],
+      "bicicleta freio hidraulico sangria")
+    check doc.find("segura e eficiente") >= 0
+    check doc.find("R$") < 0 or
+          doc.find("segura e eficiente") <
+            doc.find("R$")
+    # Quem pede preco mantem a loja no ESCOPO.
+    let docPreco = prePreencherEscopo(
+      "ESCOPO / CENA\n- <itens>\n", @[loja, guia],
+      "preco kit sangria freio hidraulico bicicleta")
+    check docPreco.find("R$") >= 0
+
+  test "ciclo218: frase generica do principal nao rouba contexto":
+    let fonte = Fonte(
+      titulo: "Como Fotografar a Via Lactea",
+      url: "https://guiaexemplo.invalid/via-lactea",
+      trecho: "Como fotografar a Via Lactea: guia " &
+              "completo com configuracoes para " &
+              "fotografar via lactea, regra dos " &
+              "500, melhor lente, epoca do ano, " &
+              "foco manual, abertura maxima e " &
+              "tempo de exposicao no tripe firme. " &
+              "Astrofotografia via lactea para " &
+              "iniciantes, do planejamento a edicao.")
+    let fato = fatoDoEscopo(fonte,
+      "astrofotografia via lactea lente")
+    check "lente" in fato
+    check "iniciantes" notin fato
+
+  test "ciclo219: meta-documento nao abre ESCOPO":
+    let doc = Fonte(
+      titulo: "Apicultura colmeia mel abelhas",
+      url: "https://documentoexemplo.invalid/apicultura",
+      trecho: "O documento fornece informacoes " &
+              "sobre como iniciar e gerir uma " &
+              "apicultura, incluindo colmeia, " &
+              "colheita de mel e abelhas")
+    let guia = Fonte(
+      titulo: "Apicultura para iniciantes colmeia",
+      url: "https://guiaexemplo.invalid/apicultura",
+      trecho: "A colmeia de abelhas pede inspecao " &
+              "regular e colheita de mel na " &
+              "epoca certa da apicultura")
+    check doc.metaDocumento(
+      "apicultura colmeia mel abelhas")
+    check not guia.metaDocumento(
+      "apicultura colmeia mel abelhas")
+    let escopo = prePreencherEscopo(
+      "ESCOPO / CENA\n- <itens>\n", @[doc, guia],
+      "apicultura colmeia mel abelhas")
+    check escopo.find("inspecao regular") >= 0
+    check escopo.find("documento fornece") < 0 or
+          escopo.find("inspecao regular") <
+            escopo.find("documento fornece")
+
+  test "ciclo221: catalogo tudo para nao abre ESCOPO":
+    let loja = Fonte(
+      titulo: "Tornearia madeira torno formao",
+      url: "https://lojaexemplo.invalid/tornearia",
+      trecho: "Tudo para tornearia de madeira: " &
+              "tornos de bancada, placas, formoes " &
+              "e goivas, compassos e acessorios")
+    let guia = Fonte(
+      titulo: "Tornearia em madeira para iniciantes",
+      url: "https://guiaexemplo.invalid/tornearia",
+      trecho: "No torno, o formao corta a madeira " &
+              "em rotacao e a tornearia pede " &
+              "afiar a ferramenta antes")
+    check loja.catalogoTudoPara(
+      "tornearia madeira torno formao")
+    check not guia.catalogoTudoPara(
+      "tornearia madeira torno formao")
+    let escopo = prePreencherEscopo(
+      "ESCOPO / CENA\n- <itens>\n", @[loja, guia],
+      "tornearia madeira torno formao")
+    check escopo.find("afiar a ferramenta") >= 0
+    check escopo.find("Tudo para") < 0 or
+          escopo.find("afiar a ferramenta") <
+            escopo.find("Tudo para")
+
 suite "ambiente Windows (cache, UTF-16, rename)":
   test "base do cache por sistema, com separador do sistema":
     # Windows: %LOCALAPPDATA%\corretor-cego; sem LOCALAPPDATA,
