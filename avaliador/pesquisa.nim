@@ -1279,9 +1279,24 @@ proc casaObrigatorios(f: Fonte, consulta: string): bool =
   ## Sem termo obrigatorio, sempre casa; com ele ("betta"), a
   ## fonte tem que menciona-lo no titulo ou no trecho.
   let obrigatorios = termosObrigatorios(consulta)
-  if obrigatorios.len == 0: return true
   let toks = tokensRelevancia(f.titulo & " " & f.trecho)
-  obrigatorios.anyIt(it in toks)
+  if obrigatorios.len > 0 and not obrigatorios.anyIt(it in toks):
+    return false
+  # Contexto final (ciclo 146, estrutural): ultimo termo com
+  # letra de consulta com 3+ termos desambigua o sentido
+  # ("mudanca de apartamento" nao e mudanca climatica,
+  # "podcast brasileiro de historia" nao e definicao de
+  # podcast, "alongamento 10 minutos" nao e asa). Fonte que
+  # casa 2+ termos de assunto ja provou e dispensa; casando
+  # menos, tem que mencionar o contexto final.
+  let termos = termosRelevancia(consulta)
+  let letras = termos.filterIt(it.anyIt(it.isAlphaAscii))
+  if f.ehWikipedia and letras.len >= 3:
+    let contexto = letras[^1]
+    if contexto.len >= 4 and contexto notin toks and
+       f.acertos(termos).assunto < 2:
+      return false
+  true
 
 proc filtrarFontesIrrelevantes*(fontes: seq[Fonte],
                                 consulta: string): seq[Fonte] =
@@ -1292,11 +1307,31 @@ proc filtrarFontesIrrelevantes*(fontes: seq[Fonte],
   ## numero 40 (ciclo 54). Sem consulta, nao filtra.
   let termos = termosRelevancia(consulta)
   if termos.len == 0: return fontes
-  let temAssunto = termosAssunto(termos).len > 0
+  let assunto = termosAssunto(termos)
   for f in fontes:
     let a = f.acertos(termos)
-    if (if temAssunto: a.assunto >= 1 else: a.letras >= 1) and
-       f.casaObrigatorios(consulta):
+    # Prova por coocorrencia (ciclo 145, estrutural): com 2+
+    # termos de assunto, casar 1 so nao prova -- era assim que
+    # cada assunto errado novo pedia mais uma palavra na lista
+    # de genericos (565 termos no ciclo 143). Um casamento so
+    # prova se for o termo principal no titulo, um termo longo
+    # especifico no titulo, ou o termo obrigatorio da consulta.
+    var prova = false
+    if assunto.len == 0:
+      prova = a.letras >= 1
+    elif assunto.len == 1 or a.assunto >= 2:
+      prova = a.assunto >= 1
+    else:
+      let tit = tokensRelevancia(f.titulo)
+      let principal = block:
+        var p = ""
+        for t in assunto:
+          if t.len > p.len: p = t
+        p
+      prova = principal in tit or
+        termosObrigatorios(consulta).len > 0 or
+        assunto.anyIt(it.len >= 6 and it in tit)
+    if prova and f.casaObrigatorios(consulta):
       result.add(f)
 
 proc termosComLetra(termos: seq[string]): int =
@@ -1351,8 +1386,16 @@ proc relevanteParaEscopo(f: Fonte, termos: seq[string],
   # cobrindo 1 termo so ("Tecnica pomodoro" p/ "relogio pomodoro
   # nim"; "Portal do Servidor" nao tem "http" no titulo).
   if f.ehWikipedia and a.assunto >= 1:
-    if principal.len >= 5 and
-       principal in tokensRelevancia(f.titulo):
+    # Titulo de 1 palavra so ("O Principe", "Servidor",
+    # "Compras", "Podcast") e definicao/sentido solto: nao prova
+    # o assunto composto do pedido (teste grande ciclo 145).
+    # Titulo composto com o principal ("Tecnica Pomodoro",
+    # "Dom Casmurro") continua provando.
+    let tituloToks = tokensRelevancia(f.titulo).filterIt(
+      it.len >= 3 and
+      it notin ["wikipedia", "wikidata", "pt", "es", "en"])
+    if principal.len >= 5 and principal in tituloToks and
+       (tituloToks.len >= 2 or a.assunto >= 2):
       return true
   # Termo obrigatorio no titulo e o assunto, mesmo cobrindo 1
   # termo so: artigo "Betta" entra p/ "aquario 40 litros betta"

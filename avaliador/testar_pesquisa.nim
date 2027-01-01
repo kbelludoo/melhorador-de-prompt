@@ -3166,6 +3166,89 @@ CORTE / NAO-OBJETIVOS
       @[guia],
       "norte bussola mapa rota").len == 1
 
+  test "ciclo145: coocorrencia prova, termo solto nao":
+    # Sem adicionar "rei"/"amigo" a lista de genericos: fonte
+    # casando 1 termo nao-principal de consulta com 2+ termos
+    # de assunto nao prova assunto.
+    let loja = Fonte(
+      titulo: "REI Co-op - outdoor",
+      url: "https://www.rei.com/",
+      trecho: "top-brand gear and clothing at REI")
+    check filtrarFontesIrrelevantes(
+      @[loja], "rei rainha principe castelo").len == 0
+    let dicionario = Fonte(
+      titulo: "Amigo - dicionario",
+      url: "https://exemplo.invalid/amigo",
+      trecho: "significado de amigo")
+    check filtrarFontesIrrelevantes(
+      @[dicionario], "amigo vizinho colega bairro").len == 0
+    # Par de termos prova; principal no titulo prova sozinho;
+    # termo longo especifico no titulo prova sozinho.
+    let guia = Fonte(
+      titulo: "Rei e rainha no castelo",
+      url: "https://exemplo.invalid/rei",
+      trecho: "rei, rainha, principe e castelo")
+    check filtrarFontesIrrelevantes(
+      @[guia], "rei rainha principe castelo").len == 1
+    let principal = Fonte(
+      titulo: "Principe - conto",
+      url: "https://exemplo.invalid/principe",
+      trecho: "conto curto")
+    check filtrarFontesIrrelevantes(
+      @[principal], "rei rainha principe castelo").len == 1
+    let longo = Fonte(
+      titulo: "Cobrinha classica",
+      url: "https://exemplo.invalid/cobrinha",
+      trecho: "jogue no navegador")
+    check filtrarFontesIrrelevantes(
+      @[longo], "jogo cobrinha nim").len == 1
+    # Consulta de 1 termo de assunto segue como antes.
+    check filtrarFontesIrrelevantes(
+      @[loja], "rei").len == 1
+    # ESCOPO: Wikipedia de titulo de 1 palavra nao prova assunto
+    # composto; titulo composto com o principal prova.
+    let principe = Fonte(
+      titulo: "O Principe (Wikipedia pt)",
+      url: "https://pt.wikipedia.org/wiki/O_Principe",
+      trecho: "livro de Maquiavel sobre politica")
+    check filtrarFontesCobertura(
+      @[principe], "castelo rei rainha principe").len == 0
+    let pomodoro = Fonte(
+      titulo: "Tecnica Pomodoro (Wikipedia pt)",
+      url: "https://pt.wikipedia.org/wiki/Tecnica_Pomodoro",
+      trecho: "metodo de gerenciamento de tempo")
+    check filtrarFontesCobertura(
+      @[pomodoro], "relogio pomodoro nim").len == 1
+
+  test "ciclo146: contexto final desambigua":
+    let clima = Fonte(
+      titulo: "Politica Nacional sobre Mudanca " &
+              "Climatica (Wikipedia pt)",
+      url: "https://pt.wikipedia.org/wiki/Mudanca_Climatica",
+      trecho: "plano nacional sobre mudanca do clima")
+    check filtrarFontesCobertura(
+      @[clima], "plano mudanca apartamento").len == 0
+    let mudanca = Fonte(
+      titulo: "Mudanca de apartamento sem estresse",
+      url: "https://exemplo.invalid/mudanca",
+      trecho: "plano de mudanca para apartamento novo")
+    check filtrarFontesCobertura(
+      @[mudanca], "plano mudanca apartamento").len == 1
+    let podcast = Fonte(
+      titulo: "Podcast (Wikipedia pt)",
+      url: "https://pt.wikipedia.org/wiki/Podcast",
+      trecho: "forma de publicacao de ficheiros " &
+              "multimidia na internet")
+    check filtrarFontesCobertura(
+      @[podcast], "podcast brasileiro historia").len == 0
+    # Cobertura de 2+ termos dispensa o contexto final.
+    let tabuleiro = Fonte(
+      titulo: "Jogos de tabuleiro para grupo",
+      url: "https://exemplo.invalid/tabuleiro",
+      trecho: "jogo de tabuleiro com amigos")
+    check filtrarFontesCobertura(
+      @[tabuleiro], "jogo tabuleiro cooperativo").len == 1
+
 suite "ambiente Windows (cache, UTF-16, rename)":
   test "base do cache por sistema, com separador do sistema":
     # Windows: %LOCALAPPDATA%\corretor-cego; sem LOCALAPPDATA,
