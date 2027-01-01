@@ -25,3 +25,20 @@ Saíram também podcast genérico, mudança climática e treino
 genérico; planilha trocou p/ Google Planilhas. Restam Boa Viagem,
 alongamento de asa, food truck definição e xadrez/nim sentido.
 Suíte pesquisa 126 OK.
+
+Ciclo 147 (sentido pelo título, sem lista nova): os 4
+restantes e a marmita. Principal só no parêntese
+desambiguador não prova ("Boa Viagem (Salvador)" fora,
+"Salvador (Bahia)" dentro); desambiguador fora da consulta
+com contexto ausente reprova ("Alongamento (asa)" fora,
+rotina dentro; nome próprio com maiúscula é exceção);
+unidade após número não é assunto ("Marmita" volta p/
+"marmita 1800 calorias"); termo curto no título com
+principal só no trecho reprova ("jogo nim" fora, "Xadrez"
+dentro p/ "xadrez nim"); título de 1 palavra prova com
+assunto efetivo de 1 termo ou resto curto. Parêntese com
+2+ termos do assunto é subtítulo ("Nim (linguagem de
+programação)" dentro). Food truck: com hambúrguer/cardápio
+os fatos já eram os certos; definição só entra se a
+consulta for só "food truck" (sentido certo, genérico).
+Suítes 7/7 exit 0, pesquisa 127 OK.
