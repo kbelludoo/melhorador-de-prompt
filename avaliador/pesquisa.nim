@@ -335,8 +335,48 @@ proc restanteSegundos*(prazo: float, agora = agoraMonotonico()): float =
   ## Orcamento que sobra ate o prazo (0 = esgotado). Puro, testavel.
   max(0.0, prazo - agora)
 
+proc prazoParcial*(prazo: float, agora = agoraMonotonico(),
+                   restantes = 0, peso = 1): float =
+  ## Fatia do prazo p/ uma tentativa (ciclo 161, estrutural):
+  ## tentativa lenta nao come o teto inteiro e mata as
+  ## seguintes (outro mercado, descoberta, DDG, Wikipedia) --
+  ## "podcast tecnologia" gastava 44s e a descoberta nem
+  ## rodava. Metade do que sobra, com minimo de 10s (ciclo
+  ## 162): fatia de 5s morria no Bing lento e a descoberta
+  ## de "podcast brasileiro historia" nao voltava no teto
+  ## padrao, embora voltasse com teto maior. Sobra curta
+  ## usa tudo, sem passar do prazo.
+  ## Ciclo 165 (orcamento entre tentativas): sabendo quantas
+  ## tentativas de busca ainda podem rodar (restantes >= 1,
+  ## contando a atual), a fatia e a parte igual do que sobra
+  ## -- metade/minimo-10 deixava a 2a descoberta com ~1s
+  ## (45 -> 22,5 -> 11,25 -> 10 -> 1,25) e "podcast
+  ## tecnologia" voltava vazio sem cache quando a forma com
+  ## "de" nao resolvia e "melhores" nem tinha tempo de
+  ## responder. Tentativa que volta rapido devolve a sobra
+  ## p/ as seguintes; a ultima (DDG, so sem cobertura) usa
+  ## tudo: achar o fato vale mais que aprofundar vazio.
+  ## Ciclo 194: peso > 1 p/ tentativa lenta de verdade
+  ## (DDG lite, Wikipedia busca+extrato) -- a fatia e
+  ## peso/restantes da sobra, e quem chama desconta o
+  ## peso das tentativas restantes.
+  let sobra = restanteSegundos(prazo, agora)
+  if restantes >= 1:
+    agora + sobra * peso.float / restantes.float
+  elif sobra <= 10.0: prazo
+  else: agora + max(sobra * 0.5, 10.0)
+
 proc fmtSegundos(x: float): string =
   formatFloat(x, ffDecimal, 3)
+
+proc tetoWget*(sobra: float): int =
+  ## Teto do retry wget (ciclo 202, estrutural): curl
+  ## que falhou rapido (403/captcha) nao ganha a fatia
+  ## inteira de novo no wget p/ a mesma URL -- 3s
+  ## bastam p/ provar que o wget resolve onde o curl
+  ## faltou, e a sobra fica p/ as proximas tentativas
+  ## (DDG retry, Wikipedia) em vez de morrer no retry.
+  min(int(sobra), 3)
 
 proc baixar*(url: string,
              prazo = agoraMonotonico() + TetoPesquisaSegundos.float): string =
@@ -373,8 +413,9 @@ proc baixar*(url: string,
     raise newException(IOError,
       "Tempo limite da pesquisa esgotado esperando a fonte: " & url)
   # wget com --tries=1: o padrao dele (20 tentativas) multiplicava
-  # a espera. Timeout inteiro p/ baixo: nunca passa do prazo.
-  let sobraWget = int(restanteSegundos(prazo))
+  # a espera. Teto curto (ciclo 202, tetoWget): nunca passa
+  # do prazo nem come a fatia das proximas tentativas.
+  let sobraWget = tetoWget(restanteSegundos(prazo))
   if sobraWget >= 1:
     if fileExists(tmp): removeFile(tmp)
     let wget = "wget -q --tries=1 --timeout=" & $sobraWget &
@@ -437,13 +478,20 @@ proc parseDdgLite*(html: string, maximo = 5): seq[Fonte] =
       result.add(Fonte(titulo: titulo, url: url, trecho: trecho))
     resto = resto[fimTitulo + 4 .. ^1]
 
+proc urlDdg*(consulta: string): string =
+  ## URL do DDG lite (ciclo 193, estrutural): kl=br-pt
+  ## fixa o locale pt-BR -- sem ele o lite devolvia
+  ## espanhol p/ tema pt ("acordes ukelele
+  ## principiantes") e a cobertura/idioma rejeitava;
+  ## com ele, "origami tsuru papel" acha guia pt focado.
+  "https://lite.duckduckgo.com/lite/?q=" &
+    encodeUrl(semAcentoCaixa(consulta)) & "&kl=br-pt"
+
 proc pesquisarDdg*(consulta: string, maximo = 5,
                    prazo = agoraMonotonico() +
                      TetoPesquisaSegundos.float): seq[Fonte] =
   exigirAssunto(consulta)
-  parseDdgLite(baixar("https://lite.duckduckgo.com/lite/?q=" &
-                      encodeUrl(semAcentoCaixa(consulta)),
-                      prazo), maximo)
+  parseDdgLite(baixar(urlDdg(consulta), prazo), maximo)
 
 proc formatarMarkdown*(consulta: string, fontes: seq[Fonte]): string =
   result = "## Fontes da internet: " & consulta & "\n\n"
@@ -1257,6 +1305,50 @@ proc termosObrigatorios*(consulta: string): seq[string] =
           result.add(t)
       break
 
+proc termosCurtosEspecificadores*(consulta: string): seq[string] =
+  ## Termo curto especificador (ciclo 205, estrutural):
+  ## 3-4 letras fora do primeiro, assunto com 3+ termos
+  ## -- "programacao nim servidor http" abria com fato
+  ## de Python sem nim, "violao dedilhado mpb acordes"
+  ## sem mpb e outro assunto. So no meio do assunto:
+  ## primeiro curto nao entra ("pao fermentacao
+  ## natural levain") nem ultimo ("jogo plataforma
+  ## nim": plataforma de jogo sem nim e o contexto
+  ## certo, ciclo 158; "jogo cobrinha nim" idem).
+  let assunto = termosAssunto(termosRelevancia(consulta))
+  if assunto.len >= 3:
+    for t in assunto[1 ..< assunto.len - 1]:
+      if t.len >= 3 and t.len <= 4 and t notin result:
+        result.add(t)
+
+proc casaAgenteVerbo(termo, token: string): bool =
+  ## Agente -dor/-sor casa o verbo da mesma raiz (ciclo 156,
+  ## morfologia estrutural): "conversor temperatura" perdia a
+  ## fonte "Converter Temperatura / converta entre unidades"
+  ## porque conversor != converter/converta e so temperatura
+  ## casava. Idem calculadora/calcular, gerador/gerar. So no
+  ## acerto de cobertura: token normalizado nao muda (generico
+  ## "computador"/"editor" continua na lista como esta).
+  ## "conversa" nao casa conversor: raiz -sor exige o t do
+  ## verbo (converter/converta), nao qualquer prefixo.
+  if termo == token: return true
+  if termo.len < 7: return false
+  if termo.endsWith("dora") or termo.endsWith("dor"):
+    let raiz = if termo.endsWith("dora"):
+                 termo[0 ..< termo.len - 4]
+               else: termo[0 ..< termo.len - 3]
+    if raiz.len >= 4 and token.startsWith(raiz):
+      return token[raiz.len .. ^1] in
+        ["", "r", "ndo", "m", "s", "mos", "ram", "va", "do"]
+  if termo.endsWith("sora") or termo.endsWith("sor"):
+    let raiz = if termo.endsWith("sora"):
+                 termo[0 ..< termo.len - 4]
+               else: termo[0 ..< termo.len - 3]
+    if raiz.len >= 4 and token.startsWith(raiz & "t"):
+      return token[raiz.len + 1 .. ^1] in
+        ["er", "a", "e", "em", "o", "endo", "eu", "ido"]
+  false
+
 proc acertos(f: Fonte, termos: seq[string]):
     tuple[titulo, trecho, letras, assunto, tituloAssunto: int] =
   ## Termos distintos da consulta no titulo/trecho; `letras` conta
@@ -1265,8 +1357,8 @@ proc acertos(f: Fonte, termos: seq[string]):
   let tit = tokensRelevancia(f.titulo)
   let tre = tokensRelevancia(f.trecho)
   for t in termos:
-    let noTitulo = t in tit
-    let noTrecho = t in tre
+    let noTitulo = tit.anyIt(casaAgenteVerbo(t, it))
+    let noTrecho = tre.anyIt(casaAgenteVerbo(t, it))
     if noTitulo: inc result.titulo
     if noTrecho: inc result.trecho
     if (noTitulo or noTrecho) and t.anyIt(it.isAlphaAscii):
@@ -1274,6 +1366,48 @@ proc acertos(f: Fonte, termos: seq[string]):
       if t notin TermosGenericosAssunto:
         inc result.assunto
         if noTitulo: inc result.tituloAssunto
+
+proc paresFraseConsulta*(f: Fonte, consulta: string): int =
+  ## Pares consecutivos da consulta presentes como frase na
+  ## fonte (preposicao opcional entre eles), ciclo 167
+  ## estrutural: sentido composto mora na frase -- "mudanca
+  ## de apartamento" e mudanca residencial; fonte que casa
+  ## mudanca+plano+apartamento espalhados ("Mudanca de
+  ## Acomodacao no Plano de Saude", enfermaria->apartamento)
+  ## e outro sentido com os mesmos termos. Par com numero
+  ## ou unidade apos numero nao conta ("marmita 1800
+  ## calorias" nao exige frase).
+  let seqConsulta = tokensRelevancia(limparConsulta(consulta))
+  var pares: seq[(string, string)] = @[]
+  for i in 0 ..< seqConsulta.len - 1:
+    let a = seqConsulta[i]
+    let b = seqConsulta[i + 1]
+    if a.len < 2 or b.len < 2: continue
+    if not a.anyIt(it.isAlphaAscii) or
+       not b.anyIt(it.isAlphaAscii): continue
+    if i > 0 and seqConsulta[i - 1].len > 0 and
+       seqConsulta[i - 1].allIt(it.isDigit): continue
+    if (a, b) notin pares: pares.add((a, b))
+  if pares.len == 0: return 0
+  const preps = ["de", "do", "da", "dos", "das", "para",
+    "pra", "com", "em", "no", "na", "sobre", "a", "ao", "e",
+    "the", "of", "for", "in", "on"]
+  for texto in [f.titulo, f.trecho]:
+    let toks = tokensRelevancia(texto)
+    for (a, b) in pares:
+      var achou = false
+      for i in 0 ..< toks.len:
+        if not casaAgenteVerbo(a, toks[i]): continue
+        if i + 1 < toks.len and casaAgenteVerbo(b, toks[i + 1]):
+          achou = true
+        elif i + 2 < toks.len and toks[i + 1] in preps and
+             casaAgenteVerbo(b, toks[i + 2]):
+          achou = true
+      if achou and result < pares.len:
+        inc result
+        # Par contado 1x mesmo aparecendo no titulo e trecho:
+        # marca removendo da lista de pendentes via sentinela.
+        pares[pares.find((a, b))] = ("", "")
 
 proc casaObrigatorios(f: Fonte, consulta: string): bool =
   ## Sem termo obrigatorio, sempre casa; com ele ("betta"), a
@@ -1372,6 +1506,16 @@ proc relevanteParaEscopo(f: Fonte, termos: seq[string],
   if termos.len == 0: return true
   if consulta.len > 0 and not f.casaObrigatorios(consulta):
     return false
+  # Ciclo 205: termo curto especificador tem que estar
+  # na fonte (nim/mpb), senao e outro assunto com os
+  # termos longos certos. Wikipedia de contexto isenta
+  # (FFF sem pla continua referencia generica).
+  if consulta.len > 0 and not f.ehWikipedia:
+    let fonteToks205 = tokensRelevancia(
+      f.titulo & " " & f.trecho)
+    if termosCurtosEspecificadores(consulta).anyIt(
+        it notin fonteToks205):
+      return false
   let a = f.acertos(termos)
   # Unidade depois de numero e quantidade, nao assunto (ciclo
   # 147, estrutural): "marmita 1800 calorias" tinha assunto
@@ -1379,9 +1523,9 @@ proc relevanteParaEscopo(f: Fonte, termos: seq[string],
   # do titulo de 1 palavra; "8 itens 100 lanches" idem. O termo
   # logo apos um numero sai do assunto efetivo, sem lista nova.
   var assunto = termosAssunto(termos)
+  var unidades: seq[string] = @[]
   if consulta.len > 0:
     let seqConsulta = tokensRelevancia(limparConsulta(consulta))
-    var unidades: seq[string] = @[]
     for i in 1 ..< seqConsulta.len:
       if seqConsulta[i - 1].len > 0 and
          seqConsulta[i - 1].allIt(it.isDigit):
@@ -1398,6 +1542,232 @@ proc relevanteParaEscopo(f: Fonte, termos: seq[string],
                         else: tituloBruto
   let tituloPrincipalToks = tokensRelevancia(tituloPrincipal)
   let fonteToks = tokensRelevancia(f.titulo & " " & f.trecho)
+  # Listagem de marketplace nao e fato (ciclo 183,
+  # estrutural): "rede descanso varanda" abria ESCOPO com
+  # Mercado Livre/Leroy ("Frete gratis... Compre ja...
+  # ofertas") e "vela aromatica" com Etsy (shipping).
+  # Marcadores de vitrine (2+) e consulta sem pedir
+  # compra/preco/oferta; quem pede preco mantem.
+  if consulta.len > 0:
+    let vitrine = ["frete", "compre", "oferta",
+      "parcelado", "shipping", "promocao", "cupom",
+      "vendido", "off", "preco"]
+    let pedeCompra = tokensRelevancia(consulta).anyIt(
+      it in ["comprar", "compra", "preco", "oferta",
+             "promocao", "loja", "vender", "venda"])
+    # Plataforma de marketplace pelo host (ciclo 187,
+    # estrutural, igual booking/airbnb): listagem Etsy
+    # de "vela aromatica" so tinha 1 marcador de vitrine
+    # (shipping) e abria o ESCOPO ao lado da fonte pt.
+    # Quem pede compra/preco mantem a listagem.
+    let hostVitrine = f.url.toLowerAscii()
+      .replace("https://", "").replace("http://", "")
+      .replace("www.", "").split('/')[0].split('.')[0]
+    let plataformaVitrine = hostVitrine in
+      ["etsy", "mercadolivre", "shopee", "ebay",
+       "aliexpress", "amazon", "kabum", "pichau"]
+    if (vitrine.filterIt(it in fonteToks).len >= 2 or
+        plataformaVitrine) and not pedeCompra:
+      return false
+  # Hospedagem homonima (ciclo 180, estrutural): anuncio
+  # de acomodacao com o nome do assunto -- "Castelo de
+  # areia, Praia Grande (precos atualizados 2027)" do
+  # Booking p/ "castelo de areia praia" e um apartamento,
+  # nao fato de castelo. Marcadores de anuncio (2+) e
+  # consulta sem pedir hospedagem; quem pede hotel/
+  # pousada/apartamento mantem a fonte.
+  if consulta.len > 0:
+    let marcadores = ["acomodacao", "hospedagem",
+      "quarto", "banheiro", "checkin", "diaria",
+      "accommodation"]
+    let pedidos = ["hotel", "hospedagem", "pousada",
+      "apartamento", "reserva", "diaria",
+      "quarto", "acomodacao"]
+    let hostPlat = f.url.toLowerAscii()
+      .replace("https://", "").replace("http://", "")
+      .replace("www.", "").split('/')[0].split('.')[0]
+    let plataforma = hostPlat in ["booking", "airbnb"]
+    if (marcadores.filterIt(it in fonteToks).len >= 2 or
+        plataforma) and
+       not pedidos.anyIt(it in termos):
+      return false
+  # Dicionario/traducao nao prova consulta composta
+  # (ciclo 181, estrutural): "corrida 5km iniciantes" sem
+  # cache so trazia Merriam-Webster "CORRIDA Definition &
+  # Meaning" (bullfight) e SpanishDictionary -- definicao
+  # de 1 termo em outro idioma, nao fato do assunto.
+  # Tipo da pagina pelo titulo/URL; quem pede definicao/
+  # significado/traducao mantem a fonte.
+  if consulta.len > 0 and termosComLetra(termos) >= 2:
+    let tituloToksDic = tokensRelevancia(f.titulo)
+    let urlDic = f.url.toLowerAscii()
+    let ehDicionario = tituloToksDic.anyIt(it in
+        ["definition", "meaning", "translation",
+         "dicionario", "traducao", "significado"]) or
+      "/dictionary/" in urlDic or "/translate/" in urlDic
+    let pedeDefinicao = tokensRelevancia(consulta).anyIt(
+      it in ["definicao", "significado", "traducao",
+             "dicionario", "definition", "meaning"])
+    if ehDicionario and not pedeDefinicao:
+      return false
+  # Pagina de desambiguacao nunca prova assunto (ciclo 149,
+  # estrutural): ela so lista sentidos -- "Horta" (en,
+  # disambiguation) entrava como fato p/ "horta apartamento".
+  # Marcador e do tipo da pagina, nao do assunto.
+  if f.ehWikipedia and ("disambiguation" in fonteToks or
+     "desambiguacao" in fonteToks or
+     ("pode" in fonteToks and "referir" in fonteToks and
+      tituloPrincipalToks.filterIt(it.len >= 3).len <= 1)):
+    return false
+  # Principal com maiuscula na consulta e nome proprio
+  # ("Salvador", "Iracema"): o contexto e formato, nao sentido.
+  var principalProprio = false
+  let palavrasConsulta = strutils.splitWhitespace(consulta)
+  for i in 1 ..< palavrasConsulta.len:
+    let p = palavrasConsulta[i]
+    if p.len > 0 and p[0].isUpperAscii and
+       tokensRelevancia(p) == @[principal]:
+      principalProprio = true
+  if palavrasConsulta.len >= 2 and
+     palavrasConsulta[0].len > 0 and
+     palavrasConsulta[0][0].isUpperAscii and
+     tokensRelevancia(palavrasConsulta[0]) == @[principal] and
+     palavrasConsulta[1].len > 0 and
+     palavrasConsulta[1][0].isLowerAscii:
+    principalProprio = true
+  # Contexto ausente (ciclo 150, estrutural, sem lista nova):
+  # fonte que casa 1 termo de assunto e nenhum outro termo
+  # longo da consulta e sentido solto/definicao generica --
+  # "Literatura infantil" p/ "bolo aniversario infantil",
+  # "Jogo eletronico" p/ "jogo plataforma nim", "Curriculo"
+  # (educacao) p/ "curriculo programador", receita grega
+  # "Horta" p/ "horta apartamento", "Google Planilhas" p/
+  # "planilha controle estoque", "Lasanha" sem frango.
+  # Unidade apos numero nao e contexto ("marmita 1800
+  # calorias" fica), termo curto idem ("xadrez nim" fica),
+  # nome proprio e frase especifica provam sozinhos.
+  if consulta.len > 0 and a.assunto == 1 and
+     not principalProprio and
+     not termosObrigatorios(consulta).anyIt(it in fonteToks) and
+     not mencionaEspecificoTexto(f.trecho, consulta):
+    let longos = termos.filterIt(it.len >= 4 and
+      it.anyIt(it.isAlphaAscii) and it notin unidades)
+    let presentes = longos.filterIt(it in fonteToks)
+    # Assunto composto com o principal presente e o artigo
+    # certo ("Tecnica pomodoro" p/ "relogio pomodoro nim");
+    # reprova assunto unico sem contexto ou principal ausente
+    # ("Jogo eletronico" sem plataforma, "Lista de generos"
+    # sem terror).
+    if longos.len >= 2 and presentes.len <= 1 and
+       (assunto.len <= 1 or principal notin fonteToks):
+      return false
+  # Principal ausente (ciclo 151, estrutural): casando no
+  # maximo 1 termo de assunto e sem o termo principal na
+  # fonte, o fato e de outro assunto -- "Lista de generos
+  # cinematograficos" p/ "lista filmes terror" casa lista e
+  # filme, mas terror nao aparece. Obrigatorio ("betta") e
+  # frase especifica provam sem o principal.
+  # Principal so no fim do trecho aprofundado (ciclo 177,
+  # estrutural): pagina lida traz navegacao/recomendacoes
+  # -- "treino natacao iniciantes" abria com video de
+  # treino em casa sem natacao no titulo/inicio, o termo
+  # so aparecia depois no texto da pagina. Principal tem
+  # que estar no titulo ou nos primeiros 240 caracteres
+  # do trecho (o fato visivel), casando <=1 assunto.
+  if consulta.len > 0 and principal.len >= 5 and
+     principal notin fonteToks and a.assunto <= 1 and
+     # Primeiro termo do assunto no titulo prova o
+     # contexto (ciclo 190): "Terrario" p/ terrario
+     # suculentas vidro, principal suculenta ausente.
+     not (f.ehWikipedia and assunto.len >= 2 and
+          assunto[0].len >= 4 and
+          tituloPrincipalToks.filterIt(it.len >= 3).len <= 1 and
+          assunto[0] in tituloPrincipalToks) and
+     not termosObrigatorios(consulta).anyIt(it in fonteToks) and
+     not mencionaEspecificoTexto(f.trecho, consulta):
+    return false
+  # Termo do meio ausente do inicio (ciclo 177, estrutural):
+  # pagina aprofundada traz recomendacoes no fim do trecho
+  # -- "treino natacao iniciantes" abria com video de
+  # treino em casa p/ iniciantes, natacao so aparecia
+  # depois no texto da pagina. Termo longo do meio da
+  # consulta ausente do titulo/inicio (240 chars), com os
+  # vizinhos presentes, e sentido trocado. Ausente no
+  # fim (hamburguer, nim) ou no comeco (entregadora) nao
+  # reprova: contexto final/comeco tem regra propria.
+  if consulta.len > 0 and termos.len == 3 and
+     # Artigo wiki de titulo 1 palavra = primeiro termo
+     # e contexto, nao sentido trocado (ciclo 190).
+     not (f.ehWikipedia and assunto.len >= 2 and
+          tituloPrincipalToks.filterIt(it.len >= 3).len <= 1 and
+          assunto[0] in tituloPrincipalToks) and
+     not termosObrigatorios(consulta).anyIt(it in fonteToks) and
+     not mencionaEspecificoTexto(f.trecho, consulta):
+    let inicioToks = tokensRelevancia(f.titulo & " " &
+      f.trecho[0 ..< min(240, f.trecho.len)])
+    for i in 1 ..< termos.len - 1:
+      if termos[i].len >= 5 and
+         termos[i] notin inicioToks and
+         termos[i - 1] in inicioToks and
+         termos[i + 1] in inicioToks:
+        return false
+  # Entidade nomeada pelo titulo capitalizado composto
+  # (ciclo 151, estrutural): 2+ palavras capitalizadas no
+  # titulo da Wikipedia, com uma fora da consulta e outra
+  # dentro, e nome proprio de uma entidade que a consulta
+  # (em minusculas) nao pediu -- "Operacao Castelo de Areia"
+  # (Policia Federal) p/ "castelo areia". Titulo em caixa de
+  # frase ("Tecnica pomodoro", "Bolo de cenoura") tem 1
+  # capitalizada; nome pedido ("Dom Casmurro") nao tem
+  # palavra fora; frase especifica prova ("Fiat Uno" com
+  # 1994 no trecho p/ "uno 94").
+  if f.ehWikipedia and consulta.len > 0 and
+     not mencionaEspecificoTexto(f.trecho, consulta):
+    var capFora, capDentro = 0
+    for p in strutils.splitWhitespace(tituloPrincipal):
+      if p.len == 0 or not p.runeAt(0).isUpper: continue
+      if p.anyIt(it.isAlphaAscii) and
+         not p.anyIt(it.isLowerAscii): continue  # sigla
+      let toksP = tokensRelevancia(p)
+      if toksP.len != 1 or toksP[0].len < 3: continue
+      if toksP[0] in ["wikipedia", "wikidata"]: continue
+      if toksP[0] in termos: inc capDentro
+      else: inc capFora
+    # Entidade de 2 capitalizadas (ciclo 174, estrutural):
+    # "Jornal Pequeno" p/ "horta apartamento pequeno" casa
+    # so o principal (pequeno) e nenhum outro termo longo
+    # -- nome proprio de jornal, nao horta. So com 3+
+    # termos longos na consulta: "Tecnica Pomodoro" p/
+    # "relogio pomodoro nim" e "Turismo no Japao" p/
+    # "viagem Japao" tem 2 e ficam.
+    let longosEnt = termos.filterIt(it.len >= 4 and
+      it.anyIt(it.isAlphaAscii) and it notin unidades)
+    let presentesEnt = longosEnt.filterIt(it in fonteToks)
+    if capFora >= 1 and capDentro >= 1 and
+       (capFora + capDentro >= 3 or
+        (a.assunto <= 1 and longosEnt.len >= 3 and
+         presentesEnt.len <= 1)):
+      return false
+  # Rota/entidade nomeada generico+preposicao+nome proprio
+  # (ciclo 153, estrutural): assunto unico e o nome proprio
+  # e o titulo da Wikipedia e "<generico da consulta> de/do
+  # <Nome Proprio>" -- "Viagem do Japao" e a rota comercial
+  # de 1550-1639, nao viagem p/ o Japao. "Bolo de cenoura"
+  # fica: cenoura e minuscula no titulo, nao nome proprio.
+  # "Turismo no Japao" fica: turismo nao esta na consulta.
+  if f.ehWikipedia and consulta.len > 0 and assunto.len == 1:
+    let palavrasT = strutils.splitWhitespace(tituloPrincipal)
+    if palavrasT.len == 3:
+      let toks0 = tokensRelevancia(palavrasT[0])
+      let toks1 = tokensRelevancia(palavrasT[1])
+      let toks2 = tokensRelevancia(palavrasT[2])
+      if toks0.len == 1 and toks0[0] in termos and
+         toks0[0] notin assunto and
+         toks1.len == 1 and toks1[0] in ["de", "do", "da",
+           "dos", "das", "a", "ao", "no", "na"] and
+         toks2 == assunto and palavrasT[2].len > 0 and
+         palavrasT[2].runeAt(0).isUpper:
+        return false
   if f.ehWikipedia and principal.len >= 5:
     # Principal so no parenteses desambiguador nao e o assunto
     # do artigo: "Boa Viagem (Salvador)" p/ "viagem Salvador"
@@ -1422,26 +1792,8 @@ proc relevanteParaEscopo(f: Fonte, termos: seq[string],
     # "Alongamento (asa)" p/ "alongamento 10 minutos" e
     # aerodinamica, nao exercicio. "Betta (peixe)" nao cai:
     # o principal la e aquario, nao betta.
-    # Principal com maiuscula no meio da consulta e nome
-    # proprio: o parenteses e qualificacao de lugar
-    # ("Salvador (Bahia)"), nao outro sentido.
-    var principalProprio = false
-    let palavrasConsulta = strutils.splitWhitespace(consulta)
-    for i in 1 ..< palavrasConsulta.len:
-      let p = palavrasConsulta[i]
-      if p.len > 0 and p[0].isUpperAscii and
-         tokensRelevancia(p) == @[principal]:
-        principalProprio = true
-    # Nome proprio no inicio ("Salvador viagem"): primeira
-    # palavra com maiuscula e segunda com letra minuscula;
-    # "Alongamento 10 minutos" tem numero depois, nao cai.
-    if palavrasConsulta.len >= 2 and
-       palavrasConsulta[0].len > 0 and
-       palavrasConsulta[0][0].isUpperAscii and
-       tokensRelevancia(palavrasConsulta[0]) == @[principal] and
-       palavrasConsulta[1].len > 0 and
-       palavrasConsulta[1][0].isLowerAscii:
-      principalProprio = true
+    # Nome proprio (principalProprio, acima): o parenteses e
+    # qualificacao de lugar ("Salvador (Bahia)"), nao sentido.
     if tituloPrincipalToks == @[principal] and abreParen >= 0 and
        not principalProprio:
       let fechaParen = tituloBruto.find(')', abreParen)
@@ -1455,17 +1807,64 @@ proc relevanteParaEscopo(f: Fonte, termos: seq[string],
         if desamb.len > 0 and
            not desamb.anyIt(it in termos) and contextoAusente:
           return false
+  # Instancia especifica pelo nome proprio no titulo (ciclo
+  # 148, estrutural, sem lista nova): titulo da Wikipedia com
+  # palavra capitalizada fora da consulta (depois da 1a) e
+  # artigo de uma instancia/lugar que a consulta nao pediu --
+  # "Corrida Internacional de Sao Silvestre" p/ "corrida 5 km"
+  # e uma prova especifica, "Energia solar em Portugal" p/
+  # "energia solar" e o recorte de um pais. Nome proprio que
+  # a consulta pediu prova normal ("Dom Casmurro", "Tecnica
+  # Pomodoro", "Salvador (Bahia)"); a 1a palavra e o assunto
+  # capitalizado ("Fiat Uno" p/ "uno 94", "Xadrez"). Frase
+  # especifica no trecho tambem prova: e a instancia pedida.
+  if f.ehWikipedia and consulta.len > 0 and assunto.len >= 1 and
+     not mencionaEspecificoTexto(f.trecho, consulta):
+    let palavrasTitulo = strutils.splitWhitespace(tituloPrincipal)
+    for i in 1 ..< palavrasTitulo.len:
+      let p = palavrasTitulo[i]
+      if p.len == 0: continue
+      let toksP = tokensRelevancia(p)
+      # Sigla toda maiuscula ("PPC") e o sufixo do site
+      # ("Servidor - Wikipedia, a enciclopedia livre") nao
+      # sao nome proprio da instancia.
+      let sigla = p.anyIt(it.isAlphaAscii) and
+        not p.anyIt(it.isLowerAscii)
+      if toksP.len == 1 and toksP[0].len >= 3 and
+         toksP[0] notin termos and
+         toksP[0] notin ["wikipedia", "wikidata"] and
+         not sigla and p.runeAt(0).isUpper:
+        return false
   # Termo curto no titulo rouba o sentido (ciclo 147): fonte
   # com o termo curto (<=3, sigla/nome ambiguo) no titulo e o
   # principal so no trecho e sobre o termo curto no outro
   # sentido -- "Jogo de tabuleiro nim" (nim = jogo chines)
   # p/ "xadrez nim" (nim = linguagem). Principal no titulo
-  # continua provando normal.
+  # continua provando normal. Ciclo 168: titulo tambem com
+  # termo longo do assunto nao e roubo -- "Castelo do Rei"
+  # p/ "castelo rei rainha principe" tem castelo no titulo
+  # e principe/rainha no trecho; rei curto e legitimo.
   if assunto.len >= 2 and principal.len >= 5 and
      principal notin tokensRelevancia(f.titulo) and
      principal in tokensRelevancia(f.trecho) and
      assunto.anyIt(it.len <= 3 and
-                   it in tokensRelevancia(f.titulo)):
+                   it in tokensRelevancia(f.titulo)) and
+     not assunto.anyIt(it.len >= 5 and
+                       it in tokensRelevancia(f.titulo)):
+    return false
+  # Titulo Wikipedia sem termo do assunto (ciclo 178,
+  # estrutural): artigo sobre obra derivada/personagem que
+  # so menciona o assunto no trecho -- "Capitu (filme)"
+  # p/ "resumo livro dom casmurro". Frase composta no
+  # titulo prova ("Editor de texto" p/ editor texto nim,
+  # assunto so nim); obrigatorio/especifico tambem.
+  if f.ehWikipedia and consulta.len > 0 and
+     a.tituloAssunto == 0 and
+     Fonte(titulo: f.titulo, trecho: "")
+       .paresFraseConsulta(consulta) == 0 and
+     not termosObrigatorios(consulta).anyIt(
+       it in tokensRelevancia(f.titulo)) and
+     not mencionaEspecificoTexto(f.trecho, consulta):
     return false
   let principalCasa = principal.len > 0 and principal in
     tokensRelevancia(f.titulo & " " & f.trecho)
@@ -1494,12 +1893,28 @@ proc relevanteParaEscopo(f: Fonte, termos: seq[string],
        (tituloToks.len >= 2 or a.assunto >= 2 or
         assunto.len <= 1 or restoCurto):
       return true
+    # Titulo de 1 palavra = primeiro termo do assunto e
+    # outro termo do pedido no trecho (ciclo 190):
+    # "Terrario" com vidro no trecho p/ terrario
+    # suculentas vidro e o artigo de contexto certo.
+    if tituloToks.len <= 1 and assunto.len >= 2 and
+       assunto[0].len >= 4 and assunto[0] in tituloToks and
+       a.letras >= 2:
+      return true
   # Termo obrigatorio no titulo e o assunto, mesmo cobrindo 1
   # termo so: artigo "Betta" entra p/ "aquario 40 litros betta"
   # mesmo sem citar aquario/litros no trecho (ciclo 54).
   if consulta.len > 0 and a.assunto >= 1 and
      termosObrigatorios(consulta).anyIt(
        it in tokensRelevancia(f.titulo)):
+    return true
+  # Frase composta prova o ESCOPO (ciclo 172, estrutural):
+  # termos genericos fora do assunto formam o sentido junto
+  # -- "Editor de texto" p/ "editor texto nim" cobria 0 do
+  # assunto (so "nim") e o ESCOPO voltava vazio mesmo com a
+  # fonte certa. Frase da consulta + titulo do assunto.
+  if consulta.len > 0 and a.letras >= 2 and a.titulo >= 1 and
+     f.paresFraseConsulta(consulta) >= 1:
     return true
   let cobertura = if assunto.len > 0: a.assunto else: a.letras
   let minimo = if (if assunto.len > 0: assunto.len
@@ -1526,6 +1941,49 @@ proc dominioFonte*(url: string): string =
   if result.startsWith("www."): result = result[4 .. ^1]
   if result.len == 0: result = url.strip().toLowerAscii()
 
+proc fonteEspanholUrl*(f: Fonte): bool =
+  ## Idioma espanhol declarado na URL/titulo (ciclo 175,
+  ## estrutural): host "es.", segmento "/es/" no caminho ou
+  ## "(Wikipedia es)". Pedido em portugues com fato em
+  ## espanhol de sentido certo ("lista de compras" ->
+  ## pagina /es/, "Servidor" es) nao e fato errado, mas
+  ## fonte em portugues do mesmo assunto abre o ESCOPO e
+  ## a espanhola entra depois/fallback. Ingles nao
+  ## penaliza: fonte tecnica focada em ingles e o fato
+  ## certo ("servidor http nim" -> asynchttpserver).
+  let url = f.url.toLowerAscii()
+  let host = dominioFonte(url)
+  if host.startsWith("es.") or "/es/" in url or
+     "/es_" in url or "/es-" in url or
+     url.endsWith("/es") or "(wikipedia es)" in
+     f.titulo.toLowerAscii():
+    return true
+  # Sem marcador na URL (concepto.de, tumenusemanal):
+  # stopwords exclusivas do espanhol no titulo/trecho
+  # contra as exclusivas do portugues. Compartilhadas
+  # (de, para, por, que, a) nao contam p/ nenhum lado.
+  # "e"/"o" fora das exclusivas pt (ciclo 187): tambem
+  # sao espanhol ("natural e incorporando", "nocivo o
+  # sustancias") e empatavam a contagem da loja es de
+  # vela (es=4, pt=2, 4 nao e > 2*2) mesmo havendo pt.
+  const ptExclusivas = ["uma", "um", "em", "do",
+    "da", "ao", "seu", "sua", "os", "as", "com",
+    "tambem", "nao", "voce"]
+  var es, pt = 0
+  for t in tokensRelevancia(f.titulo & " " & f.trecho):
+    # Ciclo 184: "vela aromatica artesanal" trazia loja
+    # es sem marcador ("nuestra coleccion... hechas a
+    # mano una por una por nosotros") -- pronomes es
+    # exclusivos que faltavam na contagem.
+    if t in ["la", "el", "los", "las", "una", "un", "es",
+             "en", "y", "del", "al", "su", "con", "tiene",
+             "nuestra", "nuestro", "nosotro", "tambien",
+             "muy", "pero", "sin", "hasta"]:
+      inc es
+    elif t in ptExclusivas:
+      inc pt
+  es >= 4 and es > 2 * pt
+
 proc pontuarFonte(f: Fonte, termos: seq[string],
                   consulta: string): int =
   ## Melhor fonte do dominio: cobertura do assunto, titulo do
@@ -1535,6 +1993,7 @@ proc pontuarFonte(f: Fonte, termos: seq[string],
   result = a.assunto * 10 + a.tituloAssunto * 5 +
     min(f.trecho.len, 300) div 25
   if f.ehWikipedia: result += 8
+  if f.fonteEspanholUrl: result -= 8
   if consulta.len > 0 and
      mencionaEspecificoTexto(f.trecho, consulta):
     result += 12
@@ -1548,7 +2007,18 @@ proc dedupeFontesDominio*(fontes: seq[Fonte],
   let termos = termosRelevancia(consulta)
   var dominios: seq[string] = @[]
   var pontos: seq[int] = @[]
+  var trechosVistos: seq[string] = @[]
   for f in fontes:
+    # Fato sindicado (ciclo 182, estrutural): mesmo trecho
+    # em dominios diferentes repetia 3x no ESCOPO ("manga
+    # fruta vitaminas" -> gshow/saudevitalidade/receitas
+    # com o mesmo texto). Inicio identico de 8+ tokens e
+    # o mesmo fato; fica a primeira ocorrencia.
+    let toksTrecho = tokensRelevancia(f.trecho)
+    if toksTrecho.len >= 8:
+      let chave = toksTrecho[0 ..< 8].join(" ")
+      if chave in trechosVistos: continue
+      trechosVistos.add(chave)
     let dominio = dominioFonte(f.url)
     let p = f.pontuarFonte(termos, consulta)
     let pos = dominios.find(dominio)
@@ -1862,6 +2332,69 @@ proc fatoDoEscopo*(f: Fonte, consulta: string): string =
   let especificas = frasesEspecificasDoTexto(trecho, consulta, 1)
   if especificas.len > 0:
     return janelaDoFato(especificas[0], consulta)
+  # Frase do assunto (ciclo 152, estrutural): sem termo
+  # especifico, o fato era o comeco generico do trecho mesmo
+  # quando uma frase depois citava o assunto composto --
+  # "Lista de generos" citando terror, "Jogo eletronico"
+  # citando plataforma, "Lasanha" citando frango. A frase
+  # com mais termos longos distintos da consulta vence o
+  # comeco se cobrir 2+ e mais que a 1a frase.
+  # Ciclo 209: tambem fora da Wikipedia -- snippet de
+  # busca comeca com gancho generico ("Que tal deixa-lo
+  # ainda mais bonito... um assento?!" p/ banco madeira
+  # jardim assento) e a frase do assunto vem depois.
+  # Fora da Wikipedia exige cobrir ESTRITAMENTE mais
+  # termos que a 1a frase (empate pelo principal segue
+  # so wiki): cabecalho/navegacao repetindo os termos
+  # nao rouba o comeco focado.
+  if consulta.len > 0:
+    let longos = termosRelevancia(consulta).filterIt(
+      it.len >= 4 and it.anyIt(it.isAlphaAscii))
+    if longos.len >= 2:
+      # Principal pesa 2 (ciclo 173, estrutural): a definicao
+      # generica cita os termos do titulo ("food truck e um
+      # veiculo que vende comida", 2 pontos) e a frase do
+      # contexto pedido cita so o principal ("servem
+      # refeicoes especificas, como hamburguer", 1) -- o fato
+      # abria com a definicao, sem o hamburguer do pedido.
+      # Com peso, empatam e o desempate pelo principal
+      # escolhe a frase do contexto.
+      let principalFato = termoPrincipal(
+        termosRelevancia(consulta))
+      proc pontos(frase: string): int =
+        let toks = tokensRelevancia(frase)
+        result = longos.filterIt(it in toks).len
+        if principalFato in longos and principalFato in toks:
+          inc result
+        # Especificador curto na frase (ciclo 210,
+        # estrutural): "nim"/"mpb"/"sql" tem 3 letras e
+        # ficava fora dos longos -- o fato abria com a
+        # frase generica de servidor sem o nim do pedido
+        # (Mummy p/ programacao nim servidor http), e a
+        # frase que cita o especificador e a do assunto.
+        for esp in termosCurtosEspecificadores(consulta):
+          if esp in toks: result += 2
+      let frases = dividirFrases(trecho)
+      if frases.len >= 2:
+        # Empate de pontos: vence a frase com o principal
+        # ("lista+filme" no comeco, "filme+terror" depois).
+        var melhor = ""
+        var melhorPontos = pontos(frases[0])
+        for frase in frases[1 .. ^1]:
+          let p = pontos(frase)
+          if p > melhorPontos or (f.ehWikipedia and
+             p == melhorPontos and
+             principalFato in tokensRelevancia(frase) and
+             principalFato notin tokensRelevancia(frases[0]) and
+             melhor.len == 0):
+            melhorPontos = p
+            melhor = frase
+        if melhor.len > 0 and melhorPontos >= 2:
+          if melhor.len <= 240: return melhor.strip()
+          var fimM = ajustarFimRuna(melhor, 237)
+          let espacoM = melhor.rfind(' ', 0, fimM - 1)
+          if espacoM > 120: fimM = espacoM
+          return melhor[0 ..< fimM].strip() & "..."
   if trecho.len <= 240: return trecho
   var fim = ajustarFimRuna(trecho, 237)
   let espaco = trecho.rfind(' ', 0, fim - 1)
@@ -1900,6 +2433,13 @@ proc filtrarFontesCobertura*(fontes: seq[Fonte],
         if not f.ehWikipedia and f.mencionaEspecifico(consulta) and
            assunto in tokensRelevancia(f.titulo):
           result.add(f)
+  # Espanhol fora havendo cobertura em portugues (ciclo
+  # 179, estrutural): "lista de compras supermercado" sem
+  # cache listava Canva /es_mx/ e Scribd es/ ao lado de
+  # fontes pt do mesmo assunto. So-es continua fallback
+  # (descoberta/retentativa tratam, ciclo 175).
+  if result.anyIt(not it.fonteEspanholUrl):
+    result = result.filterIt(not it.fonteEspanholUrl)
   # Mesmo dominio nao repete nas referencias (ciclo 54).
   result = dedupeFontesDominio(result, consulta)
 
@@ -1922,22 +2462,46 @@ proc escolherTituloWiki*(consulta: string,
   let assunto = termosAssunto(termos)
   let minimo = if (if assunto.len > 0: assunto.len
                    else: termosComLetra(termos)) >= 2: 2 else: 1
-  var melhorCobertura = 0
+  var melhorPontos = (-1, -1, -1, -1)
   for (titulo, snippet) in candidatos:
     let cand = Fonte(titulo: titulo, trecho: snippet)
     if not cand.casaObrigatorios(consulta): continue
     let a = cand.acertos(termos)
     let cobertura = if assunto.len > 0: a.assunto else: a.letras
-    let tituloOk = if assunto.len > 0: a.tituloAssunto >= 1
-                   else: a.titulo >= 1
+    # Ciclo 172 (estrutural): frase composta de 2+ termos
+    # prova o assunto mesmo com os termos genericos fora
+    # do assunto -- "Editor de texto" p/ "editor texto nim"
+    # (assunto so "nim", artigo "Nim (jogo)" vencia sozinho
+    # e o ESCOPO voltava vazio). Ranking por cobertura
+    # total, frase, assunto e titulo, igual ao candidato.
+    let fraseComposta = a.letras >= 2 and
+      cand.paresFraseConsulta(consulta) >= 1
+    let tituloOk = (if assunto.len > 0: a.tituloAssunto >= 1
+                    else: a.titulo >= 1) or fraseComposta
     # Titulo com o termo obrigatorio ("Betta") cobre o assunto
     # mesmo com snippet de 1 termo so.
     let obrigatorioNoTitulo = termosObrigatorios(consulta).anyIt(
       it in tokensRelevancia(titulo))
-    if tituloOk and (cobertura >= minimo or
-                     (obrigatorioNoTitulo and cobertura >= 1)) and
-       cobertura > melhorCobertura:
-      melhorCobertura = cobertura
+    # Ciclo 195 (estrutural): titulo de 1 palavra = primeiro
+    # termo do assunto aceita com cobertura 1 -- o ciclo 190
+    # liberou esse artigo no ESCOPO/fonteWikipedia, mas o
+    # escolherTituloWiki ainda exigia cobertura 2 e o artigo
+    # certo ("Compostagem", "Aquaponia", "Terrario") nem era
+    # buscado quando o snippet nao citava o 2o termo. Titulo
+    # de outro assunto ("Dom Quixote") continua barrado.
+    let tituloToks = tokensRelevancia(
+      titulo.split('(')[0]).filterIt(it.len >= 3)
+    let primeiroTermoTitulo = assunto.len >= 2 and
+      assunto[0].len >= 4 and tituloToks.len <= 1 and
+      assunto[0] in tituloToks
+    let pontos = (a.letras, cand.paresFraseConsulta(consulta),
+                  a.assunto, a.tituloAssunto)
+    if tituloOk and (cobertura >= minimo or fraseComposta or
+                     (obrigatorioNoTitulo and cobertura >= 1) or
+                     (primeiroTermoTitulo and
+                      cobertura >= 1)) and
+       pontos > melhorPontos:
+      melhorPontos = pontos
       result = titulo
 
 proc prePreencherEscopo*(documento: string, fontes: seq[Fonte],
@@ -1966,6 +2530,13 @@ proc prePreencherEscopo*(documento: string, fontes: seq[Fonte],
     if f.relevanteParaEscopo(termos, consulta): doAssunto.add(f)
   # Uma fonte por dominio no ESCOPO, a melhor dela (ciclo 54).
   doAssunto = dedupeFontesDominio(doAssunto, consulta)
+  # Espanhol fora do ESCOPO havendo pt (ciclo 185): a
+  # regra do ciclo 179 valia p/ referencias, mas o fato
+  # do ESCOPO ainda listava loja es ("vela aromatica"
+  # -> shunyartesania) ao lado da fonte pt. So-es fica.
+  if doAssunto.anyIt(not it.fonteEspanholUrl):
+    doAssunto = doAssunto.filterIt(
+      not it.fonteEspanholUrl)
   let especificos = termosEspecificos(consulta)
   var especificas: seq[Fonte] = @[]
   for f in doAssunto:
@@ -2009,9 +2580,131 @@ proc prePreencherEscopo*(documento: string, fontes: seq[Fonte],
     # Cobertura do assunto + titulo do assunto (sem o bonus de
     # Wikipedia): app de lista de compras (titulo cobre os 2
     # termos) vence artigo de lista de paises (titulo cobre 1).
+    # Principal no titulo pesa mais (ciclo 154, estrutural):
+    # "lista filmes terror" empatava a Wikipedia "Lista de
+    # generos" (terror so citado depois no trecho longo) com
+    # a lista de filmes de terror (terror no titulo) e a
+    # exclusividade escondia a fonte certa. Titulo com o
+    # principal e o assunto declarado da fonte; trecho longo
+    # citando depois e mencao, nao assunto.
+    let principalCobertura = termoPrincipal(termos)
     proc cobertura(f: Fonte): int =
       let a = f.acertos(termos)
-      a.assunto * 10 + a.tituloAssunto * 5 + a.letras
+      result = a.assunto * 10 + a.tituloAssunto * 5 + a.letras
+      # Wikipedia de titulo de 1 palavra em assunto composto
+      # e definicao generica ("Castelo" p/ castelo areia,
+      # "Servidor" p/ servidor http nim): sem o bonus de
+      # principal, fonte focada que cobre o pedido abre o
+      # ESCOPO e a generica entra depois como contexto
+      # (ciclo 166, estrutural, sem lista de genericos).
+      let titulo1Wiki = f.ehWikipedia and
+        termosAssunto(termos).len >= 2 and
+        tokensRelevancia(f.titulo.split('(')[0]).filterIt(
+          it.len >= 3).len <= 1
+      if principalCobertura.len >= 5 and not titulo1Wiki and
+         principalCobertura in tokensRelevancia(f.titulo):
+        result += 5
+      # Trecho curto focado (ciclo 158, estrutural): cobrindo
+      # 2+ termos do assunto num trecho curto, a fonte e
+      # sobre o assunto; a Wikipedia generica cobre os mesmos
+      # termos espalhados num trecho longo ("jogo plataforma
+      # nim": Jogo eletronico cita plataformas depois, a
+      # plataforma de jogos cita jogo+plataforma na frase
+      # curta) e empatava, escondendo a focada pela
+      # exclusividade. Trecho longo nao perde ponto: so nao
+      # ganha o foco.
+      if a.assunto >= 2 and not titulo1Wiki and
+         f.trecho.len > 0 and f.trecho.len <= 220:
+        result += 3
+      # Frase da consulta (ciclo 167, estrutural): par
+      # consecutivo presente como frase e o sentido composto
+      # declarado -- "mudanca de apartamento" abre o ESCOPO,
+      # plano de saude com os termos espalhados entra depois.
+      result += min(f.paresFraseConsulta(consulta), 2) * 4
+      # Boilerplate social (ciclo 170, estrutural): trecho de
+      # navegacao de rede social ("157 Followers, 50
+      # Following", "202 subscribers Subscribe") nao e fato
+      # do assunto -- marcador do tipo da pagina, igual
+      # desambiguacao. Penalidade na cobertura: fonte focada
+      # abre o ESCOPO, social entra depois. Marcador pedido
+      # na consulta ("ganhar seguidores") nao penaliza.
+      let toksTrecho = tokensRelevancia(f.trecho)
+      let toksConsulta = tokensRelevancia(consulta)
+      if ["followers", "following", "subscribers",
+          "subscribe", "seguidores", "inscritos"].anyIt(
+            it in toksTrecho and it notin toksConsulta):
+        result -= 8
+      # Espanhol declarado na URL (ciclo 175): portugues
+      # focado abre o ESCOPO, espanhol depois/fallback.
+      if f.fonteEspanholUrl:
+        result -= 8
+      # Pagina de ideias de plataforma (ciclo 176,
+      # estrutural): "Encontre e salve ideias sobre site
+      # de barbearia no Pinterest" e colecao de imagens,
+      # nao fato do assunto -- marcador da plataforma no
+      # titulo/trecho, igual boilerplate social. Pedido
+      # que cita a plataforma nao penaliza.
+      if "pinterest" in tokensRelevancia(
+           f.titulo & " " & f.trecho) and
+         "pinterest" notin toksConsulta:
+        result -= 8
+      # Sigla homonima (ciclo 206, estrutural): termo
+      # curto especificador so em caixa alta na fonte
+      # ("Network Installation Manager (NIM)" do AIX p/
+      # programacao nim) e sigla de outro assunto, nao
+      # a linguagem/nome do pedido em minuscula.
+      # Penalidade: fonte certa abre o ESCOPO.
+      for esp in termosCurtosEspecificadores(consulta):
+        let bruto = f.titulo & " " & f.trecho
+        # Ciclo 212: minuscula tem que ser palavra
+        # inteira -- "nimhttp" (comando do AIX) contem
+        # "nim" como substring e escapava da penalidade,
+        # abrindo o ESCOPO com clientes NIM do AIX na
+        # regua 4 espacada.
+        var temMinuscula = false
+        for palavra in strutils.splitWhitespace(bruto):
+          if palavra.strip(chars = {'(', ')', '[', ']',
+              '"', '\'', ',', '.', ':', ';', '!', '?'}) ==
+             esp:
+            temMinuscula = true
+        if esp.toUpperAscii() in bruto and
+           not temMinuscula:
+          result -= 8
+      # Titulo com o dominio da propria URL (ciclo 207,
+      # estrutural): pagina de produto de loja assina o
+      # titulo com o host ("Vela Aromatica Cera De Soja
+      # - Gardenia - ashowpresente.com.br" p/ vela
+      # aromatica cera soja, fato de venda abrindo o
+      # ESCOPO). Guia/artigo nao assina com o dominio.
+      # Penalidade: fonte focada abre, vitrine depois.
+      let dominio = dominioFonte(f.url)
+      if dominio.len >= 5 and "." in dominio and
+         dominio in f.titulo.toLowerAscii() and
+         dominio notin consulta.toLowerAscii():
+        result -= 8
+      # Caminho de colecao/produto na URL (ciclo 211,
+      # estrutural): /collections/ e /produto/ e pagina
+      # de vitrine da loja, nao fato -- "rede descanso
+      # varanda algodao" abria com colecao de loja
+      # (disconnecthome/collections/rede-de-descanso).
+      # Tipo da pagina pelo caminho, igual dicionario.
+      # Penalidade: guia abre, vitrine entra depois.
+      let urlBaixa = f.url.toLowerAscii()
+      if "/collections/" in urlBaixa or
+         "/produto/" in urlBaixa or
+         "/product/" in urlBaixa:
+        result -= 8
+      # Descricao de video (ciclo 213, estrutural):
+      # host de video abre o ESCOPO com "Nesse video
+      # vamos falar sobre o GRAFIATO" / "Neste video
+      # mostro..." (pintura grafiato, fotografia
+      # retrato na regua 4) -- apresentacao, nao fato.
+      # Guia em texto abre; video entra depois. Quem
+      # pede video mantem a ordem.
+      if dominio in ["youtube.com", "youtu.be",
+                     "vimeo.com"] and
+         "video" notin toksConsulta:
+        result -= 8
     var melhorWiki, melhorOutra = -1
     for f in doAssunto:
       if f.ehWikipedia:
@@ -2263,6 +2956,64 @@ proc subconsultasWiki*(termos: seq[string]): seq[seq[string]] =
   for sub in parciais:
     if sub.mantemObrigatorios: result.add(sub)
 
+proc coberturaCompletaWiki*(f: Fonte, consulta: string): bool =
+  ## Candidato Wikipedia que encerra a busca (ciclo 172,
+  ## estrutural): cobre todos os termos com letra, ou cobre
+  ## o assunto com a frase da consulta ("mudanca de
+  ## apartamento"). Assunto completo sem frase e sem os
+  ## demais termos nao encerra: "editor texto nim" tem
+  ## assunto so "nim" (editor/texto genericos) e o artigo
+  ## "Nim (jogo)" encerrava a busca antes da parcial
+  ## "editor texto" achar "Editor de texto".
+  let termos = termosRelevancia(consulta)
+  # Candidato reprovado no ESCOPO nao encerra (ciclo 174):
+  # "Operacao Castelo de Areia" cobre castelo+areia mas e
+  # entidade rejeitada; encerrar nela escondia as demais
+  # subconsultas/linguas.
+  if not f.relevanteParaEscopo(termos, consulta): return false
+  let a = f.acertos(termos)
+  if a.letras >= termosComLetra(termos): return true
+  let assunto = termosAssunto(termos)
+  assunto.len > 0 and a.assunto >= assunto.len and
+    f.paresFraseConsulta(consulta) >= 1
+
+proc melhorCandidatoWiki*(candidatos: seq[Fonte],
+                          consulta: string): seq[Fonte] =
+  ## Melhor candidato Wikipedia entre subconsultas (ciclo
+  ## 172): cobertura total de termos primeiro, depois a
+  ## frase da consulta, assunto e titulo. "Editor de texto"
+  ## (editor+texto, frase) vence "Nim (jogo)" (so nim) p/
+  ## "editor texto nim"; empate fica com o primeiro (pt
+  ## antes de en, completa antes de parcial).
+  let termos = termosRelevancia(consulta)
+  var melhor: Fonte
+  var melhorPontos = (-1, -1, -1, -1)
+  for f in candidatos:
+    let a = f.acertos(termos)
+    let pontos = (a.letras, f.paresFraseConsulta(consulta),
+                  a.assunto, a.tituloAssunto)
+    if pontos > melhorPontos:
+      melhorPontos = pontos
+      melhor = f
+  if melhorPontos[0] >= 0: @[melhor] else: @[]
+
+proc tituloPrimeiroTermoAssunto*(f: Fonte,
+                                 consulta: string): bool =
+  ## Titulo Wikipedia com o primeiro termo do assunto
+  ## (ciclo 190, estrutural): "Terrario" p/ "terrario
+  ## suculentas vidro" -- o principal por tamanho e
+  ## suculenta e o artigo do assunto era descartado na
+  ## busca Wikipedia por nao citar o principal, mesmo
+  ## sendo o artigo certo de contexto. Primeiro termo
+  ## e o cabecalho do pedido; artigo de outro assunto
+  ## ("Dom Quixote" p/ resumo livro dom casmurro, titulo
+  ## sem o primeiro termo) continua barrado.
+  let assunto = termosAssunto(termosRelevancia(consulta))
+  let tituloToks = tokensRelevancia(
+    f.titulo.split('(')[0]).filterIt(it.len >= 3)
+  assunto.len >= 2 and assunto[0].len >= 4 and
+    tituloToks.len <= 1 and assunto[0] in tituloToks
+
 proc fonteWikipedia*(consulta: string,
                       prazo = agoraMonotonico() + TetoPesquisaSegundos.float): seq[Fonte] =
   ## Wikipedia pt + en (busca + extrato + versao estavel Wikidata).
@@ -2284,25 +3035,46 @@ proc fonteWikipedia*(consulta: string,
   # outro assunto ("resumo livro dom" -> Dom Quixote, sem
   # "casmurro"; "jogo cobrinha" mantem "cobrinha" e acha Serpente).
   let principal = termoPrincipal(termosRelevancia(consulta))
+  # Ciclo 172: candidato com cobertura incompleta nao
+  # encerra -- guarda e segue as subconsultas/linguas,
+  # ficando com o melhor (melhorCandidatoWiki). Completo
+  # retorna na hora, sem custo extra. Prazo estourado
+  # devolve o melhor ja achado, nao vazio.
+  var candidatos: seq[Fonte] = @[]
   for lang in ["pt", "en"]:
     for sub in subconsultasWiki(termos):
       # Parcial perdendo 2+ termos perde o assunto: "plano
       # marketing loja roupas" -> "loja roupas" achava a marca
       # Taco. Perder 1 (nim, resumo) e o caso que a parcial resolve.
       if sub.len < termos.len - 1: continue
-      if restanteSegundos(prazo) <= 0.05: return @[]
+      if restanteSegundos(prazo) <= 0.05:
+        return melhorCandidatoWiki(candidatos, consulta)
       let achada = wikiUma(lang, sub, prazo)
       if achada.len == 0: continue
       if principal.len > 0 and
          principal notin tokensRelevancia(
            achada[0].titulo & " " & achada[0].trecho) and
          not termosObrigatorios(consulta).anyIt(
-           it in tokensRelevancia(achada[0].titulo)):
+           it in tokensRelevancia(achada[0].titulo)) and
+         # Frase composta dos demais termos tambem prova
+         # (ciclo 172): "Editor de texto" sem o "nim"
+         # principal; "Dom Quixote" sem frase de
+         # "livro dom" continua barrado.
+         not (achada[0].acertos(
+                termosRelevancia(consulta)).letras >= 2 and
+              achada[0].paresFraseConsulta(consulta) >= 1) and
+         # Primeiro termo do assunto no titulo tambem
+         # prova o artigo (ciclo 190): "Terrario" sem
+         # suculenta no trecho e contexto do pedido.
+         not tituloPrimeiroTermoAssunto(achada[0], consulta):
         continue
       # Termo obrigatorio ("betta") tambem tem que estar no
       # artigo: aquario generico nao substitui o assunto raro.
       if not achada[0].casaObrigatorios(consulta): continue
-      return achada
+      if achada[0].url notin candidatos.mapIt(it.url):
+        candidatos.add(achada[0])
+      if coberturaCompletaWiki(achada[0], consulta):
+        return achada
     # Ultima tentativa: so o termo principal, titulo tendo que
     # conte-lo ("relogio pomodoro nim" -> "Tecnica pomodoro";
     # "cobrinha" sozinha nao aceita Trio Nordestino). Com termo
@@ -2312,8 +3084,11 @@ proc fonteWikipedia*(consulta: string,
       if achada.len > 0 and
          principal in tokensRelevancia(achada[0].titulo) and
          achada[0].casaObrigatorios(consulta):
-        return achada
-  @[]
+        if achada[0].url notin candidatos.mapIt(it.url):
+          candidatos.add(achada[0])
+        if coberturaCompletaWiki(achada[0], consulta):
+          return achada
+  melhorCandidatoWiki(candidatos, consulta)
 
 # --- Cache de fontes por consulta+nivel+mercado (TTL 6h) ---
 # Bundle repetido nao deve buscar na rede nem mudar a audit_key a cada
@@ -2340,7 +3115,8 @@ const MaxBytesCacheFontes* = 4_000_000
   ## e vira miss sem ler/parsear dezenas de MB a cada execucao.
 
 proc gravarCacheFontes*(caminho: string, fontes: seq[Fonte],
-                        agora = epochTime()) =
+                        agora = epochTime(),
+                        coberturaVazia = false) =
   ## Grava em temporario unico e renomeia (ambiente.nim): crash
   ## no meio nao deixa JSON truncado, duas CLI/web gravando o
   ## mesmo cache nao colidem no temporario, leitor concorrente
@@ -2352,7 +3128,8 @@ proc gravarCacheFontes*(caminho: string, fontes: seq[Fonte],
   for f in fontes:
     arr.add(%*{"titulo": f.titulo, "url": f.url, "trecho": f.trecho})
   gravarArquivoAtomico(caminho,
-    $(%*{"gravado_em": agora, "fontes": arr}), "o cache de fontes")
+    $(%*{"gravado_em": agora, "fontes": arr,
+         "cobertura_vazia": coberturaVazia}), "o cache de fontes")
 
 proc lerCacheFontes*(caminho: string, agora = epochTime(),
                      ttl = TtlFontesSegundos.float): seq[Fonte] =
@@ -2419,6 +3196,70 @@ proc cacheComplementarVazio*(caminho: string, agora = epochTime(),
   except CatchableError:
     false
 
+proc cacheMarcadoCoberturaVazia*(caminho: string,
+    agora = epochTime(), ttl = TtlFontesSegundos.float): bool =
+  ## Marcador do ciclo 155: busca completa ja feita nesta
+  ## janela e nenhuma fonte cobriu o assunto. Sem o marcador,
+  ## cache velho com cobertura vazia (gravado antes de uma
+  ## regra apertar) bloqueava a rede pelo TTL inteiro e o
+  ## pedido saia vazio mesmo havendo fonte boa no outro
+  ## mercado ("aquario agua salgada", "marmita vegana").
+  ## Marcador vale 1h, nao o TTL inteiro (ciclo 157): busca
+  ## vazia tambem e variancia do buscador ("aquario agua
+  ## salgada" achou fonte certa numa hora e nao na outra) e
+  ## regra nova pode cobrir o que ontem nao cobria; 1h evita
+  ## repetir rede a cada execucao sem travar o pedido 6h.
+  try:
+    if not fileExists(caminho): return false
+    if getFileSize(caminho) > MaxBytesCacheFontes: return false
+    let j = parseJson(readFile(caminho))
+    if j.kind != JObject: return false
+    let gravado = j{"gravado_em"}
+    if gravado == nil or gravado.kind notin {JFloat, JInt}:
+      return false
+    let idade = agora - gravado.getFloat()
+    if idade > min(ttl, 3600.0) or
+       idade < -ToleranciaRelogioSegundos:
+      return false
+    let marcador = j{"cobertura_vazia"}
+    marcador != nil and marcador.kind == JBool and
+      marcador.getBool()
+  except CatchableError:
+    false
+
+proc precisaDescoberta*(fontes: seq[Fonte],
+                        consulta: string): bool
+  # Definida abaixo, com as consultas de descoberta.
+
+proc cacheServeConsulta*(fontes: seq[Fonte], consulta: string,
+                         marcadoVazio: bool): bool =
+  ## Decisao pura do hit: cache serve se alguma fonte cobre
+  ## o assunto hoje, ou se a busca completa desta janela ja
+  ## provou que nenhuma cobre (marcador) -- nao repetir a
+  ## rede a cada execucao. Cache velho sem marcador e sem
+  ## cobertura e miss: refaz 1x e regrava marcado.
+  ## Ciclo 171: cobertura parcial/sem frase/quantidade
+  ## tambem e miss sem marcador -- cache velho com generico
+  ## parcial ("Servidor" es, "Food truck" definicao)
+  ## bloqueava a descoberta nova pelo TTL de 6h. Busca
+  ## completa que continua parcial regrava com marcador
+  ## (vale 1h) e nao repete a rede a cada execucao.
+  fontes.len > 0 and (marcadoVazio or
+    not precisaDescoberta(fontes, consulta))
+
+proc escolherFontesRedeOuCache*(novas, salvas: seq[Fonte],
+                                consulta: string): seq[Fonte] =
+  ## Fallback do cache parcial (ciclo 171): rede refeita por
+  ## cobertura incompleta que volta sem cobertura nenhuma
+  ## nao apaga o fato fraco que o cache ja tinha (variancia
+  ## do buscador: "servidor http nim" perdeu o generico e
+  ## voltou vazio). Rede com cobertura vence o cache.
+  if filtrarFontesCobertura(novas, consulta).len == 0 and
+     filtrarFontesCobertura(salvas, consulta).len > 0:
+    salvas
+  else:
+    novas
+
 proc fontesDoCacheSePermitido*(caminho: string,
                                usarCache: bool): seq[Fonte] =
   ## Decisao pura do --sem-cache-fontes: flag ligada ignora o cache
@@ -2430,8 +3271,291 @@ proc precisaRetentarOutroMercado*(fontes: seq[Fonte],
   ## Decisao pura da retentativa (ciclo 75): retenta no
   ## outro mercado se nenhuma fonte cobre o assunto --
   ## lista vazia ou so fonte fraca de 1 termo. Fonte
-  ## com cobertura nao gasta a segunda busca.
-  filtrarFontesCobertura(fontes, consulta).len == 0
+  ## com cobertura nao gasta a segunda busca. Cobertura
+  ## so em espanhol tambem retenta (ciclo 175): pagina es
+  ## de sentido certo bloqueava o mercado pt-BR.
+  let cobertura = filtrarFontesCobertura(fontes, consulta)
+  cobertura.len == 0 or
+    cobertura.allIt(it.fonteEspanholUrl)
+
+proc precisaDescoberta*(fontes: seq[Fonte],
+                        consulta: string): bool =
+  ## Decisao pura da descoberta (ciclo 166, estrutural):
+  ## cobertura vazia ou incompleta -- nenhuma fonte cobre
+  ## todos os termos de assunto. Definicao generica parcial
+  ## ("Servidor" cobre servidor+http, falta nim; "Food
+  ## truck" falta tacos) bloqueava a descoberta e abria o
+  ## ESCOPO sozinha; a forma natural/"melhores" acha a fonte
+  ## focada que cobre o pedido inteiro. Unidade apos numero
+  ## nao e assunto ("marmita 1800 calorias" completa com
+  ## marmita), igual ao relevanteParaEscopo.
+  let cobertura = filtrarFontesCobertura(fontes, consulta)
+  if cobertura.len == 0: return true
+  # Cobertura so em espanhol descobre (ciclo 175): a forma
+  # natural/"melhores" em pt-BR acha a fonte em portugues.
+  if cobertura.allIt(it.fonteEspanholUrl): return true
+  # Termo especifico (ano/aro) sem mencao NAO descobre aqui:
+  # ele ja tem a busca complementar propria (ficha tecnica,
+  # cache negativo) e invalidar o cache generico quebrava o
+  # fluxo sem rede do Uno 94/bicicleta aro 29.
+  let termos = termosRelevancia(consulta)
+  var assunto = termosAssunto(termos)
+  let seqConsulta = tokensRelevancia(limparConsulta(consulta))
+  var unidades: seq[string] = @[]
+  for i in 1 ..< seqConsulta.len:
+    if seqConsulta[i - 1].len > 0 and
+       seqConsulta[i - 1].allIt(it.isDigit):
+      unidades.add(seqConsulta[i])
+  if unidades.len > 0:
+    assunto = assunto.filterIt(it notin unidades)
+  # Quantidade e contexto do pedido (ciclo 169): assunto
+  # unico e nenhuma fonte menciona numero+unidade ("5 km",
+  # "10 minutos", "1800 calorias") -- fonte generica de 1
+  # termo nao prova o pedido com medida; descoberta acha a
+  # focada que menciona a quantidade.
+  if assunto.len == 1:
+    var quantidades: seq[(string, string)] = @[]
+    for i in 0 ..< seqConsulta.len - 1:
+      if seqConsulta[i].len > 0 and
+         seqConsulta[i].allIt(it.isDigit) and
+         seqConsulta[i + 1].len >= 2 and
+         seqConsulta[i + 1].anyIt(it.isAlphaAscii):
+        quantidades.add((seqConsulta[i], seqConsulta[i + 1]))
+    if quantidades.len > 0 and not cobertura.anyIt(
+        block:
+          let toksF = tokensRelevancia(it.titulo & " " & it.trecho)
+          quantidades.anyIt(
+            contemFrase(toksF, @[it[0], it[1]]) or
+            (it[0] & it[1]) in toksF)):
+      return true
+  if assunto.len >= 2 and
+     not cobertura.anyIt(it.acertos(termos).assunto >=
+                         assunto.len):
+    return true
+  # Ciclo 167: cobertura completa mas sem a frase da
+  # consulta tambem descobre -- termos espalhados podem ser
+  # outro sentido ("plano mudanca apartamento" -> plano de
+  # saude) e a descoberta acha a fonte com a frase. Sem par
+  # elegivel (so numero/unidade), nao exige frase: a propria
+  # consulta como texto so tem par quando ha par elegivel.
+  let temParElegivel = paresFraseConsulta(
+    Fonte(titulo: limparConsulta(consulta), trecho: ""),
+    consulta) >= 1
+  # Titulo cobrindo 2+ termos de assunto ja declara o
+  # sentido ("Betta em aquario de 40 litros" p/ plano
+  # aquario betta): frase com o formato generico ("plano
+  # aquario") nao e exigida e o cache focado serve.
+  temParElegivel and
+    not cobertura.anyIt(it.paresFraseConsulta(consulta) >= 1) and
+    (assunto.len <= 1 or
+     not cobertura.anyIt(it.acertos(termos).tituloAssunto >= 2))
+
+proc consultaDescoberta*(consulta: string): string =
+  ## Consulta de descoberta (ciclo 159, estrutural): assunto
+  ## composto que o buscador responde com plataforma/definicao
+  ## generica ("podcast tecnologia" -> Apple Podcasts, YouTube,
+  ## definicao de Tecnologia) acha lista do assunto com
+  ## "melhores <consulta>" em pt-BR. So consulta de busca: a
+  ## fonte ainda tem que cobrir a consulta original. Vazia p/
+  ## 1 termo ou quando "melhores" ja esta no pedido.
+  let termos = termosRelevancia(consulta)
+  if termos.len < 2 or "melhor" in termos: return ""
+  "melhores " & limparConsulta(consulta)
+
+proc consultaDescobertaDe*(consulta: string): string =
+  ## Segunda descoberta (ciclo 163, estrutural): forma natural
+  ## com "de" e singular -- a consulta limpa perde a
+  ## preposicao e o Bing nao acha "conversor moedas" nem
+  ## "curriculo entregador", mas acha "conversor de moeda" e
+  ## "curriculo de entregador". So consulta de busca, fonte
+  ## filtrada pela consulta original; vazia p/ 1 termo.
+  let termos = termosRelevancia(consulta)
+  if termos.len < 2: return ""
+  termos[0] & " de " & termos[1 .. ^1].join(" ")
+
+proc consultaDescobertaSub*(consulta: string): string =
+  ## Terceira descoberta (ciclo 168, estrutural): consulta
+  ## longa (4+ termos) que o buscador responde com marca/
+  ## cidade/livro de 1 termo ("castelo rei rainha principe"
+  ## -> Castelo Alimentos, municipio Castelo, O Principe)
+  ## acha fonte focada na subconsulta dos 3 primeiros termos
+  ## ("castelo rei rainha" -> Castelo do Rei, com principe
+  ## no trecho). Termo obrigatorio fora da subconsulta
+  ## cancela ("aquario 40 litros betta" nao perde o betta).
+  ## So consulta de busca: fonte filtrada pela original.
+  let termos = termosRelevancia(consulta)
+  if termos.len < 4: return ""
+  let sub = termos[0 .. 2]
+  if termosObrigatorios(consulta).anyIt(it notin sub):
+    return ""
+  sub.join(" ")
+
+proc consultaDescobertaGuia*(consulta: string): string =
+  ## Quarta descoberta (ciclo 186, estrutural): forma de
+  ## intencao "como fazer <consulta>" -- pedido que o
+  ## buscador responde com dicionario/marketplace/
+  ## hospedagem (rejeitados na cobertura, ESCOPO vazio
+  ## sem cache: "corrida 5km iniciantes") acha guia
+  ## focado em pt-BR na forma de intencao (5 fontes
+  ## focadas na sonda). So consulta de busca: a fonte
+  ## ainda tem que cobrir a consulta original. Vazia p/
+  ## 1 termo ou quando a intencao ja esta no pedido.
+  let termos = termosRelevancia(consulta)
+  if termos.len < 2 or
+     termos.anyIt(it in ["como", "guia", "dica"]):
+    return ""
+  "como fazer " & limparConsulta(consulta)
+
+proc ordemDescobertas*(consulta: string): seq[string] =
+  ## Ordem das descobertas (ciclo 191, estrutural): a
+  ## forma guia ("como fazer <consulta>") primeiro, a
+  ## forma natural com "de" depois. Na regua 3 sem cache
+  ## a guia era a que achava fonte focada (terrario,
+  ## ukulele na profunda), mas rodava depois do "de":
+  ## cada descoberta lenta consome a fatia dela e a guia
+  ## chegava sem prazo, com o ESCOPO vazio na rapida.
+  ## "De" continua p/ quem a guia nao resolve
+  ## (conversor de moeda) e a subconsulta depois.
+  ## Ciclo 203: "melhores" fora das descobertas Bing
+  ## -- o RSS pt-BR virou lixo e cada descoberta lenta
+  ## come uma fatia; lista do assunto quem acha hoje e
+  ## o DDG guia/retry brasil, que rodam antes/depois.
+  ## Menos tentativas, fatias maiores p/ quem resolve.
+  ## So consulta de busca: a fonte ainda tem que
+  ## cobrir a consulta original.
+  [consultaDescobertaGuia(consulta),
+   consultaDescobertaDe(consulta),
+   consultaDescobertaSub(consulta)].filterIt(it.len > 0)
+
+proc janelaDescoberta*(maximo: int): int =
+  ## Janela alargada da descoberta (ciclo 186,
+  ## estrutural): a descoberta so roda com cobertura
+  ## vazia/incompleta, quando os primeiros `maximo`
+  ## resultados ja eram lixo do outro sentido
+  ## (dicionario, marketplace, hospedagem) -- a fonte
+  ## focada pode estar alem da janela padrao de 5.
+  ## Mesma requisicao, mais itens p/ filtrar pela
+  ## cobertura original; teto de 30 nao incha a lista
+  ## (quem chama limita as adicoes a `maximo`).
+  min(max(maximo * 3, 15), 30)
+
+proc consultaDdgDescoberta*(consulta: string): string =
+  ## Consulta do DDG de ultimo recurso (ciclo 188,
+  ## estrutural): forma guia quando existe -- o DDG lite
+  ## responde a intencao em pt ("como fazer corrida
+  ## 5km iniciantes") melhor que a consulta crua que o
+  ## Bing ja respondeu com dicionario/spam. Sem forma
+  ## guia (1 termo, intencao ja no pedido), a original.
+  let guia = consultaDescobertaGuia(consulta)
+  if guia.len > 0: guia else: consulta
+
+proc coberturaSoEspanhol*(fontes: seq[Fonte],
+                          consulta: string): bool =
+  ## Cobertura so em espanhol (ciclo 197, estrutural):
+  ## existe fonte do assunto, mas nenhuma em pt -- o
+  ## ESCOPO abria com fato em espanhol ("Aprende los
+  ## acordes..." p/ ukulele na regua 3) porque DDG
+  ## retry e Wikipedia so chamavam com cobertura
+  ## vazia. So-es conta como vazia p/ buscar pt; o
+  ## espanhol continua fallback se nada pt vier
+  ## (ciclo 175), nao e apagado.
+  let cobertura = filtrarFontesCobertura(fontes, consulta)
+  cobertura.len > 0 and
+    cobertura.allIt(it.fonteEspanholUrl)
+
+proc precisaWikiFallback*(fontes: seq[Fonte],
+                          consulta: string,
+                          profundo: bool): bool =
+  ## Wikipedia como ultimo recurso (ciclo 188,
+  ## estrutural): cobertura vazia apos mercados,
+  ## descobertas e DDG tambem no nivel rapido -- antes
+  ## so a profunda lia Wikipedia e o ESCOPO voltava
+  ## vazio sem cache quando o Bing variava p/ lixo
+  ## (dicionario/spam p/ "corrida 5km iniciantes").
+  ## Profunda ja soma Wikipedia sempre; com cobertura,
+  ## nao gasta a rede. O artigo ainda passa pela
+  ## cobertura original antes de entrar.
+  ## Ciclo 197: cobertura so-es tambem chama (busca pt).
+  not profundo and
+    (filtrarFontesCobertura(fontes, consulta).len == 0 or
+     coberturaSoEspanhol(fontes, consulta))
+
+proc precisaWikiFinal*(fontes: seq[Fonte],
+                       consulta: string,
+                       profundo: bool,
+                       wikiJaSemResultado: bool): bool =
+  ## Wikipedia do fim nao repete a do comeco (ciclo 208,
+  ## estrutural): tema vazio/lento (desenho lapis sombra
+  ## 45s, rede descanso 46s) chamava a mesma
+  ## fonteWikipedia 2x -- cedo (ciclo 200) e no fim --
+  ## e a segunda, identica, so queimava a sobra quando
+  ## a primeira ja respondeu sem artigo do assunto.
+  ## Timeout/erro na primeira nao marca: ai a do fim
+  ## continua rede de seguranca com a sobra maior.
+  precisaWikiFallback(fontes, consulta, profundo) and
+    not wikiJaSemResultado
+
+proc precisaDdg*(fontes: seq[Fonte],
+                 consulta: string): bool =
+  ## DDG guia logo apos os mercados (ciclo 193,
+  ## estrutural): cobertura vazia depois do Bing nos
+  ## dois mercados. Antes ele rodava depois das 3
+  ## descobertas Bing pt-BR, que devolvem lixo p/ tema
+  ## pt (gov.br, QQQ, moto Fazer p/ "como fazer
+  ## ukulele...") e consumiam as fatias; o DDG chegava
+  ## com 1/3 da sobra e morria no timeout, ESCOPO vazio
+  ## nos vazios da regua 3. Com fatia justa
+  ## (tentativasBusca) ele nao come o prazo das
+  ## descobertas nem da Wikipedia, que seguem depois
+  ## se a cobertura continuar vazia/incompleta.
+  ## Ciclo 197: cobertura so-es tambem chama o DDG
+  ## (retry forma original busca a fonte pt).
+  ## Ciclo 199: toda vez que precisa descoberta --
+  ## cobertura incompleta/sem frase tambem. O Bing
+  ## trazia fonte generica de outro sentido cobrindo
+  ## o assunto ("Veeam Backup" p/ backup fotos nuvem
+  ## familia, sem fotos/familia) e o DDG guia, que
+  ## acha a focada, nem rodava; so as descobertas
+  ## Bing lixo rodavam. Cobertura completa com frase
+  ## continua sem gastar o DDG.
+  precisaDescoberta(fontes, consulta)
+
+proc consultaDdgRetry*(consulta: string): string =
+  ## Segunda forma DDG (ciclo 196, estrutural): consulta
+  ## original limpa, quando a forma guia falhou/voltou
+  ## vazia e as descobertas Bing nao resolveram -- o
+  ## lite e intermitente (timeout/captcha sob volume) e
+  ## uma segunda forma diferente tem chance nova sem
+  ## repetir a mesma requisicao. Vazia quando a guia
+  ## ja era a original (1 termo/intencao no pedido).
+  ## Ciclo 198: sufixo de locale "brasil" -- o kl=br-pt
+  ## sozinho devolvia espanhol p/ ukulele; com o sufixo
+  ## o topo volta pt. So consulta de busca: a fonte
+  ## ainda tem que cobrir a consulta original.
+  let original = limparConsulta(consulta)
+  if original == consultaDdgDescoberta(consulta): ""
+  elif "brasil" in termosRelevancia(consulta): original
+  else: original & " brasil"
+
+proc tentativasBusca*(nDescobertas: int): int =
+  ## Fatias do teto (ciclo 192, estrutural): Bing, outro
+  ## mercado, descobertas, DDG e Wikipedia fallback com
+  ## peso 2 -- ela faz busca + extrato (+ pageprops/
+  ## Wikidata) e com peso 1 herdava so a fatia igual das
+  ## buscas simples (~6s no teto de 45s), morrendo no
+  ## meio e voltando vazia p/ os vazios da regua 3
+  ## (terrario com teto 90s: DDG falhou e a Wikipedia
+  ## nao entregou). Peso 2 reserva ~2/8 do teto p/ ela
+  ## sem tirar a fatia de ninguem: tentativa que volta
+  ## rapido devolve a sobra p/ as seguintes.
+  ## Ciclo 194: DDG tambem peso 2 -- lite lento morria
+  ## na fatia simples (~5s) p/ compostagem/aquaponia
+  ## mesmo sendo quem acha a fonte focada em pt.
+  ## Ciclo 204: outro mercado Bing fora -- DDG guia
+  ## primeiro + Wikipedia + descobertas ja cobrem o
+  ## pt, e a fatia do mercado alternativo era lixo
+  ## lento. Sobra 1 Bing no mercado pedido.
+  1 + nDescobertas + 2 + 2
 
 proc buscarFontesBase(consulta: string, maximo: int, mercado: string,
                       profundo: bool, prazo: float): seq[Fonte] =
@@ -2444,41 +3568,152 @@ proc buscarFontesBase(consulta: string, maximo: int, mercado: string,
   # en-US (lei da Indonesia, login Microsoft): se o filtro
   # esvaziar, tenta 1x o outro mercado antes de desistir. Vazio
   # no fim e vazio: quem chama avisa, lixo nao vira referencia.
-  result = filtrarFontesIrrelevantes(
-    pesquisar(consulta, maximo, mercado, prazo), consulta)
-  if precisaRetentarOutroMercado(result, consulta) and
+  # Ciclo 161: cada tentativa com fatia do prazo; timeout da
+  # 1a nao mata as seguintes. Sem rede nenhuma, o erro sobe
+  # no fim (aviso "pesquisa nao respondeu", nao "nenhuma
+  # fonte"): falha de rede nao e assunto sem fonte.
+  var erroRede = ""
+  # Ciclo 165: tentativas de busca que ainda podem rodar
+  # (Bing, outro mercado, descobertas, DDG) dividem o teto
+  # em partes iguais; ver prazoParcial.
+  # Ciclo 191: guia antes do "de" (ordemDescobertas).
+  let descobertas = ordemDescobertas(consulta)
+  # + DDG + Wikipedia fallback peso 2 (ciclos 188/192).
+  var tentativas = tentativasBusca(descobertas.len)
+  # Ciclo 201: DDG guia primeiro, com a fatia fresca
+  # peso 2 -- os mercados Bing lentos/lixo comiam
+  # ~10s antes dele e os vazios da regua 4 estouravam
+  # o teto (39-45s) sem a fonte focada que o DDG tem.
+  # Bing depois, so se ainda precisar descoberta.
+  try:
+    var adicionadasDdg = 0
+    for f in filtrarFontesCobertura(
+        pesquisarDdg(consultaDdgDescoberta(consulta),
+                     janelaDescoberta(maximo),
+                     prazoParcial(prazo,
+                                  restantes = tentativas,
+                                  peso = 2)),
+        consulta):
+      if adicionadasDdg >= maximo: break
+      if f.url notin result.mapIt(it.url):
+        result.add(f)
+        inc adicionadasDdg
+  except CatchableError as e:
+    erroRede = e.msg
+  tentativas -= 2
+  if precisaDescoberta(result, consulta) and
      restanteSegundos(prazo) > 0.05:
-    # Ciclo 75 (uso real): fonte fraca (passa no filtro
-    # de irrelevantes, falha na cobertura) bloqueava a
-    # retentativa -- "natacao aguas abertas" no en-US
-    # voltava sem fonte embora o pt-BR achasse a
-    # Wikipedia pt. Retenta tambem com cobertura vazia,
-    # somando sem duplicar URL.
-    let alternativo = if mercado.toLowerAscii().startsWith("pt"):
-                        "en-US" else: "pt-BR"
     try:
       for f in filtrarFontesIrrelevantes(
-          pesquisar(consulta, maximo, alternativo, prazo),
+          pesquisar(consulta, maximo, mercado,
+                    prazoParcial(prazo,
+                                 restantes = tentativas)),
           consulta):
         if f.url notin result.mapIt(it.url): result.add(f)
-    except CatchableError:
-      discard
-  if filtrarFontesCobertura(result, consulta).len == 0 and
+    except CatchableError as e:
+      if erroRede.len == 0: erroRede = e.msg
+  dec tentativas
+  # Ciclo 204: outro mercado Bing fora (tentativasBusca).
+  # Ciclo 208: wiki cedo que respondeu sem resultado
+  # nao repete no fim (precisaWikiFinal).
+  var wikiJaSemResultado = false
+  if precisaWikiFallback(result, consulta, profundo) and
      restanteSegundos(prazo) > 0.05:
-    # Bing esvaziou nos dois mercados (lixo p/ tema comum em pt)
-    # ou so trouxe fonte fraca de 1 termo ("bot telegram nim" ->
-    # auditoria de site com "bot"): DuckDuckGo lite como segunda
-    # fonte, mesmo filtro de cobertura depois, sem duplicar URL.
+    # Ciclo 200: Wikipedia logo apos o DDG guia, antes
+    # das descobertas Bing -- tema enciclopedico
+    # (impressao 3d, sabonete) esperava 3 descobertas
+    # lixo + retry p/ chegar na Wikipedia que resolve,
+    # 34-41s na regua 3. Fatia peso 2; descoberta
+    # focada ainda roda depois se a cobertura seguir
+    # incompleta, e o fallback do fim continua rede
+    # de seguranca. Profunda mantem a Wikipedia no fim.
     try:
+      let antesWiki = result.len
       for f in filtrarFontesCobertura(
-          pesquisarDdg(consulta, maximo, prazo), consulta):
+          fonteWikipedia(consulta,
+                         prazoParcial(prazo,
+                                      restantes = tentativas,
+                                      peso = 2)),
+          consulta):
         if f.url notin result.mapIt(it.url): result.add(f)
-    except CatchableError:
-      discard
+      if result.len == antesWiki:
+        wikiJaSemResultado = true
+    except CatchableError as e:
+      if erroRede.len == 0: erroRede = e.msg
+  tentativas -= 2
+  if precisaDescoberta(result, consulta) and
+     restanteSegundos(prazo) > 0.05:
+    # Ciclo 159/160: descoberta "melhores <consulta>" pt-BR
+    # antes do DDG -- o DDG lite lento comia o prazo inteiro
+    # ("podcast tecnologia" 44s) e a descoberta nem rodava.
+    # Revertido no ciclo 193 com fatia justa (precisaDdg):
+    # o Bing pt-BR virou lixo p/ tema pt e o DDG e quem
+    # acha a fonte focada.
+    # Ciclo 164: forma natural com "de" antes de "melhores"
+    # -- ela e a 4a tentativa e morria no prazo ("conversor
+    # moedas", "curriculo entregador" seguiam vazios mesmo
+    # com a descoberta certa existindo). "Melhores" continua
+    # depois p/ quem a forma natural nao resolve (podcast).
+    # Ciclo 191: guia antes do "de" (ordemDescobertas).
+    for descoberta in descobertas:
+      if not precisaDescoberta(result, consulta) or
+         restanteSegundos(prazo) <= 0.05:
+        dec tentativas
+        continue
+      try:
+        # Janela alargada (ciclo 186): filtra mais itens
+        # pela cobertura, adiciona no maximo `maximo`.
+        var adicionadas = 0
+        for f in filtrarFontesCobertura(
+            pesquisar(descoberta, janelaDescoberta(maximo),
+                      "pt-BR",
+                      prazoParcial(prazo, restantes = tentativas)),
+            consulta):
+          if adicionadas >= maximo: break
+          if f.url notin result.mapIt(it.url):
+            result.add(f)
+            inc adicionadas
+      except CatchableError as e:
+        if erroRede.len == 0: erroRede = e.msg
+      dec tentativas
+  if precisaDdg(result, consulta) and
+     consultaDdgRetry(consulta).len > 0 and
+     restanteSegundos(prazo) > 0.05:
+    # Ciclo 196: segunda forma DDG (original) antes da
+    # Wikipedia, com 1/3 da sobra -- os outros 2/3 sao
+    # da Wikipedia peso 2 (profunda aprofunda depois).
+    # Ciclo 208: wiki ja sem resultado nao guarda os
+    # 2/3 -- a sobra inteira e do retry, ultima chance.
+    try:
+      var adicionadasRetry = 0
+      for f in filtrarFontesCobertura(
+          pesquisarDdg(consultaDdgRetry(consulta),
+                       janelaDescoberta(maximo),
+                       prazoParcial(prazo, restantes =
+                         if wikiJaSemResultado: 1
+                         else: 3)),
+          consulta):
+        if adicionadasRetry >= maximo: break
+        if f.url notin result.mapIt(it.url):
+          result.add(f)
+          inc adicionadasRetry
+    except CatchableError as e:
+      if erroRede.len == 0: erroRede = e.msg
   if profundo:
-    aprofundar(result, consulta, prazo = prazo)
+    aprofundar(result, consulta, prazo = prazoParcial(prazo))
     if restanteSegundos(prazo) > 0.05:
       result.add(fonteWikipedia(consulta, prazo))
+  elif precisaWikiFinal(result, consulta, profundo,
+                        wikiJaSemResultado) and
+       restanteSegundos(prazo) > 0.05:
+    try:
+      for f in filtrarFontesCobertura(
+          fonteWikipedia(consulta, prazo), consulta):
+        if f.url notin result.mapIt(it.url): result.add(f)
+    except CatchableError as e:
+      if erroRede.len == 0: erroRede = e.msg
+  if result.len == 0 and erroRede.len > 0:
+    raise newException(IOError, erroRede)
 
 proc mercadoComplementar(consultaEsp, mercado: string): string =
   ## Consulta complementar em portugues ("ficha tecnica", "aro 29
@@ -2669,7 +3904,11 @@ proc obterFontes*(consulta: string, maximo = 5, mercado = "en-US",
   let nivel = if profundo: "profunda" else: "rapida"
   let caminho = caminhoCacheFontes(consulta, nivel, mercado, maximo)
   let salvas = fontesDoCacheSePermitido(caminho, usarCache)
-  if salvas.len > 0:
+  # Ciclo 155: cache velho sem cobertura e sem marcador e
+  # miss (regra apertou depois de gravar); marcado, serve
+  # sem repetir a rede nesta janela.
+  if cacheServeConsulta(salvas, consulta,
+       usarCache and cacheMarcadoCoberturaVazia(caminho)):
     let (completas, mudou) = comBuscaComplementar(
       salvas, consulta, maximo, mercado, profundo, usarCache, prazo)
     if mudou:
@@ -2682,16 +3921,24 @@ proc obterFontes*(consulta: string, maximo = 5, mercado = "en-US",
   # expirado quando a rede falhava e, pior, podia apagar o cache
   # FRESCO que outra CLI/web acabou de gravar entre a nossa
   # leitura (miss) e o apagar (ciclo 27, provado sem rede).
-  let base = buscarFontesBase(consulta, maximo, mercado, profundo,
-                              prazo)
+  var base: seq[Fonte] = @[]
+  try:
+    base = buscarFontesBase(consulta, maximo, mercado, profundo,
+                            prazo)
+  except CatchableError:
+    if filtrarFontesCobertura(salvas, consulta).len == 0:
+      raise
+    base = salvas
   let (completas, _) = comBuscaComplementar(
     base, consulta, maximo, mercado, profundo, usarCache, prazo)
-  result = completas
+  result = escolherFontesRedeOuCache(completas, salvas, consulta)
   if result.len == 0 and restanteSegundos(prazo) <= 0.05:
     raise newException(IOError,
       "Tempo limite da pesquisa esgotado (teto de " &
       fmtSegundos(timeoutSeg) & " s) sem fonte do assunto para: " &
       consulta)
   if result.len > 0:
-    try: gravarCacheFontes(caminho, result)
+    try: gravarCacheFontes(caminho, result,
+           coberturaVazia =
+             precisaDescoberta(result, consulta))
     except CatchableError: discard

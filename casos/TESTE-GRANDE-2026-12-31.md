@@ -42,3 +42,14 @@ programação)" dentro). Food truck: com hambúrguer/cardápio
 os fatos já eram os certos; definição só entra se a
 consulta for só "food truck" (sentido certo, genérico).
 Suítes 7/7 exit 0, pesquisa 127 OK.
+
+Ciclo 148 (instancia especifica pelo nome proprio, sem lista
+nova): titulo Wikipedia com palavra capitalizada fora da
+consulta (depois da 1a, sigla e sufixo do site fora) e
+instancia/lugar nao pedido -- "Corrida Internacional de Sao
+Silvestre" p/ "corrida 5 km" e "Energia solar em Portugal"
+p/ "energia solar" saem; nome proprio pedido ("Dom
+Casmurro", "Tecnica Pomodoro", "Portugal" na consulta) e 1a
+palavra ("Fiat Uno") provam. Regua 32: 19 com fato / 13 sem
+(aquario voltou com cache novo; 2 errados sairam, nenhum bom
+caiu). Suítes 7/7 exit 0, pesquisa 128 OK.
