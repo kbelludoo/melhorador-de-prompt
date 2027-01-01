@@ -1560,12 +1560,17 @@ proc relevanteParaEscopo(f: Fonte, termos: seq[string],
     # de "vela aromatica" so tinha 1 marcador de vitrine
     # (shipping) e abria o ESCOPO ao lado da fonte pt.
     # Quem pede compra/preco mantem a listagem.
-    let hostVitrine = f.url.toLowerAscii()
+    # Ciclo 215: rotulo da plataforma em qualquer
+    # posicao do host -- lista.mercadolivre.com.br
+    # escapava (primeiro rotulo "lista") e abria o
+    # ESCOPO de "bicicleta freio hidraulico sangria"
+    # com kits V-brake mais vendidos (regua 5).
+    let rotulosVitrine = f.url.toLowerAscii()
       .replace("https://", "").replace("http://", "")
-      .replace("www.", "").split('/')[0].split('.')[0]
-    let plataformaVitrine = hostVitrine in
+      .replace("www.", "").split('/')[0].split('.')
+    let plataformaVitrine = rotulosVitrine.anyIt(it in
       ["etsy", "mercadolivre", "shopee", "ebay",
-       "aliexpress", "amazon", "kabum", "pichau"]
+       "aliexpress", "amazon", "kabum", "pichau"])
     if (vitrine.filterIt(it in fonteToks).len >= 2 or
         plataformaVitrine) and not pedeCompra:
       return false
@@ -1583,10 +1588,13 @@ proc relevanteParaEscopo(f: Fonte, termos: seq[string],
     let pedidos = ["hotel", "hospedagem", "pousada",
       "apartamento", "reserva", "diaria",
       "quarto", "acomodacao"]
-    let hostPlat = f.url.toLowerAscii()
+    # Ciclo 215: idem marketplace, rotulo em
+    # qualquer posicao (secure.booking.com).
+    let rotulosPlat = f.url.toLowerAscii()
       .replace("https://", "").replace("http://", "")
-      .replace("www.", "").split('/')[0].split('.')[0]
-    let plataforma = hostPlat in ["booking", "airbnb"]
+      .replace("www.", "").split('/')[0].split('.')
+    let plataforma = rotulosPlat.anyIt(
+      it in ["booking", "airbnb"])
     if (marcadores.filterIt(it in fonteToks).len >= 2 or
         plataforma) and
        not pedidos.anyIt(it in termos):
@@ -2364,7 +2372,15 @@ proc fatoDoEscopo*(f: Fonte, consulta: string): string =
       proc pontos(frase: string): int =
         let toks = tokensRelevancia(frase)
         result = longos.filterIt(it in toks).len
-        if principalFato in longos and principalFato in toks:
+        # Ciclo 218: bonus do principal so levanta
+        # frase fraca (1 termo) ate o empate; frase
+        # ja com 2+ termos nao ganha -- "Astrofotografia
+        # via lactea para iniciantes" (principal +
+        # lactea, generica) roubava o fato da frase
+        # com lente/regra dos 500 (lactea + lente) na
+        # regua 5. Empate mantem a frase de contexto.
+        if result < 2 and principalFato in longos and
+           principalFato in toks:
           inc result
         # Especificador curto na frase (ciclo 210,
         # estrutural): "nim"/"mpb"/"sql" tem 3 letras e
@@ -2504,6 +2520,75 @@ proc escolherTituloWiki*(consulta: string,
       melhorPontos = pontos
       result = titulo
 
+proc metaDocumento*(f: Fonte, consulta: string): bool =
+  ## Resumo de documento compartilhado (ciclo 219,
+  ## estrutural): "O documento fornece informacoes
+  ## sobre como iniciar apicultura..." e "O documento
+  ## fornece instrucoes... emulsao para serigrafia"
+  ## abriam o ESCOPO (regua 6; cerveja na regua 5) --
+  ## o trecho fala DO documento, nao do assunto.
+  ## Coocorrencia "documento <verbo de resumo>" no
+  ## trecho; quem pede documento mantem a fonte.
+  if "documento" in tokensRelevancia(consulta):
+    return false
+  let seq = tokensRelevancia(f.trecho)
+  for i in 1 ..< seq.len:
+    if seq[i - 1] == "documento" and seq[i] in
+        ["fornece", "apresenta", "descreve",
+         "explica", "aborda", "trata", "detalha"]:
+      return true
+
+proc catalogoTudoPara*(f: Fonte, consulta: string): bool =
+  ## Catalogo de loja (ciclo 221, estrutural):
+  ## "Tudo para tornearia de madeira: tornos de
+  ## bancada, placas e mordentes, formoes e goivas"
+  ## abria o ESCOPO de "tornearia madeira torno
+  ## formao" (regua 6) -- vitrine de categoria, nao
+  ## fato. Coocorrencia "tudo para <termo da
+  ## consulta>" no titulo/trecho; "tudo para
+  ## iniciantes" de guia nao penaliza.
+  let toksConsulta = tokensRelevancia(consulta)
+  let seq = tokensRelevancia(f.titulo & " " & f.trecho)
+  for i in 2 ..< seq.len:
+    if seq[i - 2] == "tudo" and seq[i - 1] == "para" and
+       seq[i] in toksConsulta:
+      return true
+
+proc temPrecoMonetario*(f: Fonte): bool =
+  ## Preco monetario no titulo/trecho (ciclo 217,
+  ## estrutural): "Kit Sangria ... R$ 629,00
+  ## R$ 566,10 ou 20x de R$ 31,45 Sem juros" de loja
+  ## abria o ESCOPO de "bicicleta freio hidraulico
+  ## sangria" (regua 5 pos-216) -- os marcadores de
+  ## vitrine por palavra nao viam o padrao monetario.
+  ## Simbolo seguido de numero e o tipo da pagina.
+  let bruto = (f.titulo & " " & f.trecho).toLowerAscii()
+  for simbolo in ["r$", "us$", "€", "£"]:
+    var pos = bruto.find(simbolo)
+    while pos >= 0:
+      var i = pos + simbolo.len
+      while i < bruto.len and bruto[i] == ' ': inc i
+      if i < bruto.len and bruto[i].isDigit:
+        return true
+      pos = bruto.find(simbolo, pos + 1)
+
+proc negaTermoConsulta*(f: Fonte, consulta: string): bool =
+  ## Negacao do termo pedido (ciclo 214, estrutural):
+  ## "Aquario plantado sem CO2" abria o ESCOPO de
+  ## "aquario plantado co2 iluminacao" (regua 5) -- a
+  ## fonte trata a ausencia do especificador, nao o
+  ## pedido. Coocorrencia "sem <termo da consulta>"
+  ## no titulo/trecho; quem pede "sem" mantem a
+  ## fonte. "sem cadastro" nao nega: cadastro nao e
+  ## termo da consulta.
+  let toksConsulta = tokensRelevancia(consulta)
+  if "sem" in toksConsulta: return false
+  let seqFonte = tokensRelevancia(f.titulo & " " & f.trecho)
+  for i in 1 ..< seqFonte.len:
+    if seqFonte[i - 1] == "sem" and
+       seqFonte[i] in toksConsulta:
+      return true
+
 proc prePreencherEscopo*(documento: string, fontes: seq[Fonte],
                          consulta = ""): string =
   ## Pre-preenche ESCOPO/CENA com um fato citado por fonte (trecho,
@@ -2540,7 +2625,12 @@ proc prePreencherEscopo*(documento: string, fontes: seq[Fonte],
   let especificos = termosEspecificos(consulta)
   var especificas: seq[Fonte] = @[]
   for f in doAssunto:
-    if f.mencionaEspecifico(consulta): especificas.add(f)
+    # Ciclo 214: mencionar negando ("sem CO2") nao e
+    # trazer o especifico; sozinha ela ainda entra
+    # pelo ramo de cobertura como fallback.
+    if f.mencionaEspecifico(consulta) and
+       not f.negaTermoConsulta(consulta):
+      especificas.add(f)
   var escolhidas: seq[Fonte] = @[]
   if especificas.len > 0:
     # Ordem: Wikipedia com frase especifica, outra fonte com frase
@@ -2705,6 +2795,29 @@ proc prePreencherEscopo*(documento: string, fontes: seq[Fonte],
                      "vimeo.com"] and
          "video" notin toksConsulta:
         result -= 8
+      # Negacao do termo pedido (ciclo 214):
+      # penalidade na cobertura, guia abre e a
+      # fonte da ausencia entra depois.
+      if f.negaTermoConsulta(consulta):
+        result -= 8
+      # Preco monetario (ciclo 217): vitrine pelo
+      # padrao R$+numero; guia abre, loja depois.
+      # Quem pede preco/compra mantem a ordem.
+      if f.temPrecoMonetario and
+         not toksConsulta.anyIt(it in
+           ["preco", "comprar", "compra", "custa",
+            "custo", "valor", "loja"]):
+        result -= 8
+      # Meta-documento (ciclo 219): resumo que fala
+      # do documento nao abre; guia abre. Peso 16:
+      # titulo do resumo cobre o pedido inteiro
+      # (tituloAssunto*5) e -8 nao vencia o guia.
+      if f.metaDocumento(consulta):
+        result -= 16
+      # Catalogo tudo-para (ciclo 221): mesmo peso
+      # do meta-documento, titulo cobre o pedido.
+      if f.catalogoTudoPara(consulta):
+        result -= 16
     var melhorWiki, melhorOutra = -1
     for f in doAssunto:
       if f.ehWikipedia:
@@ -3014,6 +3127,35 @@ proc tituloPrimeiroTermoAssunto*(f: Fonte,
   assunto.len >= 2 and assunto[0].len >= 4 and
     tituloToks.len <= 1 and assunto[0] in tituloToks
 
+proc termosWikiFinal*(consulta: string): seq[string] =
+  ## Ultima tentativa Wikipedia (ciclo 216,
+  ## estrutural): principal (mais longo) E primeiro
+  ## termo do assunto, quando diferentes. "orquidea
+  ## floracao rega substrato" (regua 5) voltava vazio
+  ## ate na profunda: o principal por tamanho e
+  ## substrato (contexto) e a tentativa final so
+  ## buscava substrato; o artigo do cabecalho do
+  ## pedido (Orquidea) nunca era tentado sozinho.
+  ## Mesmo criterio do ciclo 190 no titulo.
+  let termos = termosRelevancia(consulta)
+  let principal = termoPrincipal(termos)
+  if principal.len >= 5: result.add(principal)
+  let assunto = termosAssunto(termos)
+  if assunto.len >= 2 and assunto[0].len >= 5 and
+     assunto[0] notin result:
+    result.add(assunto[0])
+  # Ciclo 220: demais termos do assunto tambem,
+  # na ordem do pedido -- "eletronica arduino
+  # sensor temperatura" (regua 6) voltava vazio:
+  # principal e primeiro sao eletronica (contexto
+  # generico) e o artigo do especificador do meio
+  # (Arduino) nunca era tentado sozinho. Teto de
+  # 4 termos; prazo continua mandando na chamada.
+  for t in assunto:
+    if result.len >= 4: break
+    if t.len >= 5 and t notin result:
+      result.add(t)
+
 proc fonteWikipedia*(consulta: string,
                       prazo = agoraMonotonico() + TetoPesquisaSegundos.float): seq[Fonte] =
   ## Wikipedia pt + en (busca + extrato + versao estavel Wikidata).
@@ -3079,10 +3221,13 @@ proc fonteWikipedia*(consulta: string,
     # conte-lo ("relogio pomodoro nim" -> "Tecnica pomodoro";
     # "cobrinha" sozinha nao aceita Trio Nordestino). Com termo
     # obrigatorio, o artigo tambem tem que menciona-lo.
-    if principal.len >= 5 and restanteSegundos(prazo) > 0.05:
-      let achada = wikiUma(lang, @[principal], prazo)
+    # Ciclo 216: tambem o primeiro termo do assunto
+    # (termosWikiFinal), titulo tendo que conte-lo.
+    for termoFinal in termosWikiFinal(consulta):
+      if restanteSegundos(prazo) <= 0.05: break
+      let achada = wikiUma(lang, @[termoFinal], prazo)
       if achada.len > 0 and
-         principal in tokensRelevancia(achada[0].titulo) and
+         termoFinal in tokensRelevancia(achada[0].titulo) and
          achada[0].casaObrigatorios(consulta):
         if achada[0].url notin candidatos.mapIt(it.url):
           candidatos.add(achada[0])
