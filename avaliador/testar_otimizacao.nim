@@ -15,6 +15,40 @@ import std/[os, osproc, streams, json, strutils, algorithm, monotimes,
             times, math]
 import bpe, tokens, ambiente
 
+when defined(windows):
+  # O Windows pode resolver curl.exe antes de curl.bat em PATH.
+  # Este modo e somente uma fixture do teste, executada por copias
+  # do proprio binario, com nome e marcador restritos ao diretorio
+  # temporario. Nenhuma URL e aberta.
+  proc executarFakeDownloadWindows() {.noreturn.} =
+    let pasta = getAppDir()
+    let nome = extractFilename(getAppFilename()).toLowerAscii
+    let marcador = pasta / "fake-download.fixture"
+    if not fileExists(marcador): quit(2)
+    let fonte = readFile(marcador).strip()
+    if fonte notin ["valido.tiktoken", "download-truncado.tiktoken"]:
+      quit(2)
+    let args = argumentosUtf8()
+    if args == @["--fixture-probe"]:
+      echo "corretor-cego-fake-download:", nome, ":", extractFilename(pasta)
+      quit(0)
+    if nome == "wget.exe": quit(1)
+    if args.len != 4 or args[0] != "-fsSL" or args[1] != "-o":
+      quit(2)
+    let raizFake = parentDir(pasta)
+    let destino = absolutePath(args[2]).normalizedPath
+    let pai = parentDir(destino)
+    if parentDir(pai) != raizFake or
+       extractFilename(pai) notin ["cache1", "cache2", "cache3", "cache4"] or
+       not extractFilename(destino).startsWith("o200k_base.tiktoken.tmp-"):
+      quit(2)
+    if fileExists(pasta / "dormir.fixture"): sleep(1000)
+    copyFile(raizFake / fonte, destino)
+    quit(0)
+
+  if extractFilename(getAppFilename()).toLowerAscii in ["curl.exe", "wget.exe"]:
+    executarFakeDownloadWindows()
+
 let dirTeste = getAppDir()
 let avaliadorExe = dirTeste / (when defined(windows): "avaliar_prompt.exe"
                                else: "avaliar_prompt")
@@ -112,6 +146,7 @@ block vocabularioCorrompido:
   let envOriginal = getEnv("CORRETOR_CEGO_O200K")
   let cacheOriginal = getEnv("CORRETOR_CEGO_CACHE_DIR")
   let pathOriginal = getEnv("PATH")
+  let cwdOriginal = getCurrentDir()
   defer:
     if envOriginal.len > 0: putEnv("CORRETOR_CEGO_O200K", envOriginal)
     else: delEnv("CORRETOR_CEGO_O200K")
@@ -119,6 +154,7 @@ block vocabularioCorrompido:
       putEnv("CORRETOR_CEGO_CACHE_DIR", cacheOriginal)
     else: delEnv("CORRETOR_CEGO_CACHE_DIR")
     putEnv("PATH", pathOriginal)
+    setCurrentDir(cwdOriginal)
     removeDir(dir)
 
   proc esperaInvalido(nome, conteudo, trecho: string) =
@@ -181,15 +217,11 @@ block vocabularioCorrompido:
   proc fakeDownload(pasta, fonte: string, dormir: bool) =
     createDir(pasta)
     when defined(windows):
-      writeFile(pasta / "curl.bat",
-        "@echo off\r\n" &
-        (if dormir: "ping -n 2 127.0.0.1 >nul\r\n" else: "") &
-        ":loop\r\n" &
-        "if \"%~1\"==\"-o\" set OUT=%~2\r\n" &
-        "shift\r\n" &
-        "if not \"%~1\"==\"\" goto loop\r\n" &
-        "copy /y \"" & fonte & "\" \"%OUT%\" >nul\r\n")
-      writeFile(pasta / "wget.bat", "@echo off\r\nexit /b 1\r\n")
+      doAssert parentDir(fonte) == parentDir(pasta)
+      writeFile(pasta / "fake-download.fixture", extractFilename(fonte))
+      if dormir: writeFile(pasta / "dormir.fixture", "")
+      copyFile(getAppFilename(), pasta / "curl.exe")
+      copyFile(getAppFilename(), pasta / "wget.exe")
     else:
       writeFile(pasta / "curl",
         "#!/bin/sh\n" &
@@ -205,6 +237,23 @@ block vocabularioCorrompido:
       setFilePermissions(pasta / "wget",
                          {fpUserExec, fpUserRead, fpUserWrite})
 
+  proc selecionarFakeDownload(pasta: string) =
+    when defined(windows):
+      # O shell do Windows procura executaveis no diretorio atual
+      # antes de PATH. Use uma fixture .exe real no CWD e prove a
+      # selecao pelos mesmos execCmdEx usados em bpe.nim, sem URL.
+      # Se outro executavel for resolvido, o teste para antes de
+      # carregarBpe() (nunca tenta uma transferencia real).
+      setCurrentDir(pasta)
+      putEnv("PATH", pasta)
+      for nome in ["curl", "wget"]:
+        let (saida, codigo) = execCmdEx(nome & " --fixture-probe")
+        doAssert codigo == 0 and saida.strip() ==
+          "corretor-cego-fake-download:" & nome & ".exe:" &
+          extractFilename(pasta), "fixture de download nao selecionada: " & nome
+    else:
+      putEnv("PATH", pasta & $PathSep & pathOriginal)
+
   let valido = dir / "valido.tiktoken"
   writeFile(valido, inteiro)
   # Cache gerenciado truncado se cura com o download valido.
@@ -213,7 +262,7 @@ block vocabularioCorrompido:
   writeFile(cache1 / "o200k_base.tiktoken",
             linhas[0 ..< 90_000].join("\n") & "\n")
   fakeDownload(dir / "fake-bom", valido, dormir = false)
-  putEnv("PATH", (dir / "fake-bom") & $PathSep & pathOriginal)
+  selecionarFakeDownload(dir / "fake-bom")
   putEnv("CORRETOR_CEGO_CACHE_DIR", cache1)
   let curado = carregarBpe()
   doAssert contarTokens(curado, "crie um relatorio") ==
@@ -225,7 +274,7 @@ block vocabularioCorrompido:
   let truncado = dir / "download-truncado.tiktoken"
   writeFile(truncado, linhas[0 ..< 180_000].join("\n") & "\n")
   fakeDownload(dir / "fake-ruim", truncado, dormir = false)
-  putEnv("PATH", (dir / "fake-ruim") & $PathSep & pathOriginal)
+  selecionarFakeDownload(dir / "fake-ruim")
   putEnv("CORRETOR_CEGO_CACHE_DIR", cache2)
   var msgLixo = ""
   try: discard carregarBpe()
@@ -259,7 +308,7 @@ block vocabularioCorrompido:
   let cache4 = dir / "cache4"
   createDir(cache4)
   fakeDownload(dir / "fake-lento", valido, dormir = true)
-  putEnv("PATH", (dir / "fake-lento") & $PathSep & pathOriginal)
+  selecionarFakeDownload(dir / "fake-lento")
   putEnv("CORRETOR_CEGO_CACHE_DIR", cache4)
   var processos: seq[Process] = @[]
   for i in 1 .. 2:
