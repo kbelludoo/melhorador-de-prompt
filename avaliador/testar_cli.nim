@@ -1,8 +1,22 @@
 ## Testes de caixa-preta da CLI corretor-cego (prompt/check/bundle/record/
 ## next/status), exercitando o binario compilado como um usuario faria.
-import std/[unittest, os, osproc, strutils, json, sha1, times, streams]
+import std/[unittest, os, osproc, strutils, json, sha1, times, streams, monotimes]
 when defined(windows):
   import teste_pipe_windows
+
+  # Copias deste proprio binario servem de curl/wget offline na
+  # fixture Windows. Nao abrem URL, nem gravam argumentos/conteudo.
+  const MarcadorOffline = "corretor-cego-test-cli-offline-v1"
+  let nomeFixture = extractFilename(getAppFilename()).toLowerAscii
+  if nomeFixture in ["curl.exe", "wget.exe"]:
+    let marcador = getAppDir() / "offline.fixture"
+    if not fileExists(marcador) or readFile(marcador) != MarcadorOffline:
+      quit(2)
+    if commandLineParams() == @["--fixture-probe"]: quit(73)
+    let f = open(getAppDir() / "tentativas.log", fmAppend)
+    f.writeLine(nomeFixture)
+    f.close()
+    quit(1)
 
 proc acharRaiz(): string =
   for cand in [parentDir(parentDir(currentSourcePath())),
@@ -14,7 +28,7 @@ proc acharRaiz(): string =
 proc acharExe(nome, envVar, raiz: string): string =
   let doEnv = getEnv(envVar)
   if doEnv.len > 0 and fileExists(doEnv):
-    return doEnv
+    return absolutePath(doEnv)
   for dir in [getAppDir(), raiz / "bin", raiz / "avaliador", raiz]:
     for ext in ["", ".exe"]:
       let cand = dir / (nome & ext)
@@ -26,9 +40,62 @@ let raiz = acharRaiz()
 let cli = acharExe("corretor-cego", "CORRETOR_CEGO_EXE", raiz)
 let tmpDir = getTempDir() / "corretor-cego-test-cli"
 
+when defined(windows):
+  var pastaOffline = ""
+  proc ferramentasOffline(): string =
+    if pastaOffline.len > 0: return pastaOffline
+    # PATH vazio nao basta: CreateProcess tambem procura no
+    # diretorio do aplicativo, no CWD e nos diretorios do Windows.
+    # Nao rode a pesquisa se outro executavel puder tomar precedencia.
+    for pasta in [getAppDir(), parentDir(cli)]:
+      for nome in ["curl.exe", "curl.com", "wget.exe", "wget.com"]:
+        doAssert not fileExists(pasta / nome),
+          "executavel concorrente na pasta do aplicativo: " & nome
+    let pasta = tmpDir / ("offline-tools-" & $getCurrentProcessId() &
+                           "-" & $getMonoTime().ticks)
+    createDir(pasta)
+    writeFile(pasta / "offline.fixture", MarcadorOffline)
+    copyFile(getAppFilename(), pasta / "curl.exe")
+    copyFile(getAppFilename(), pasta / "wget.exe")
+    # Prova com a mesma primitiva usada por pesquisa.baixar
+    # (execCmd, sem URL); falha fecha o teste antes de pesquisar.
+    let anterior = getCurrentDir()
+    let pathAnterior = getEnv("PATH")
+    let tinhaPath = existsEnv("PATH")
+    setCurrentDir(pasta)
+    try:
+      for pathProva in [pathAnterior, "/nonexistent"]:
+        putEnv("PATH", pathProva)
+        for nome in ["curl", "wget"]:
+          doAssert execCmd(nome & " --fixture-probe") == 73,
+            "fixture offline nao selecionada: " & nome
+    finally:
+      if tinhaPath: putEnv("PATH", pathAnterior)
+      else: delEnv("PATH")
+      setCurrentDir(anterior)
+    pastaOffline = pasta
+    pasta
+
+  proc tentativasOffline(): int =
+    let log = ferramentasOffline() / "tentativas.log"
+    if fileExists(log): readFile(log).count('\n') else: 0
+
 proc run(args: openArray[string]): tuple[outp: string, code: int] =
   var cmd = quoteShell(cli)
   for a in args: cmd.add(" " & quoteShell(a))
+  when defined(windows):
+    # Estes testes de pesquisa usam cache semeado ou falha
+    # controlada. Um miss tambem nao pode acessar a rede real.
+    var offline = getEnv("PATH") == "/nonexistent" or
+      (args.len > 0 and args[0] in ["pesquisa", "melhorar"])
+    for a in args:
+      if a == "--pesquisa" or a.startsWith("--pesquisa="):
+        offline = true
+    if offline:
+      # A CLI filha recebe o CWD da fixture; o PATH e o CWD do
+      # processo pai permanecem como o teste escolheu.
+      let (o, c) = execCmdEx(cmd, workingDir = ferramentasOffline())
+      return (outp: o, code: c)
   let (o, c) = execCmdEx(cmd)
   result = (outp: o, code: c)
 
@@ -859,7 +926,8 @@ Fixo: protocolo, restricoes e criterios de verificacao. Variavel: dados de cada 
     check run(["refine", tmpDir / "nao-existe.md"]).code == 1
 
   test "robustez pesquisa: sem rede, stopwords, cache corrompido, teto":
-    # Sem rede externa: PATH vazio = sem curl/wget p/ a CLI filha.
+    # Sem rede externa: PATH vazio (Unix); fixture de executaveis
+    # locais de falha imediata no CWD da CLI filha (Windows).
     let cacheDir = tmpDir / "cache-fontes-ciclo17"
     createDir(cacheDir / "fontes")
     putEnv("CORRETOR_CEGO_CACHE_DIR", cacheDir)
@@ -875,7 +943,9 @@ Fixo: protocolo, restricoes e criterios de verificacao. Variavel: dados de cada 
 
     # Sem rede: prompt entrega o molde com aviso (antes: exit 1,
     # molde perdido); check/refine mantem nota e exit.
-    let ini = epochTime()
+    when defined(windows):
+      let tentativasAntes = tentativasOffline()
+    let ini = getMonoTime()
     let p = run(["prompt", "faca um Uno 94", "--pesquisa",
                  "--sem-cache-fontes", "--timeout-pesquisa", "5"])
     check p.code == 0
@@ -911,7 +981,11 @@ Fixo: protocolo, restricoes e criterios de verificacao. Variavel: dados de cada 
     check b.code == 1
     check "Erro:" in b.outp
     # Tudo acima sem travar: teto folgado p/ CI lenta.
-    check epochTime() - ini < 30.0
+    let decorridoMs = (getMonoTime() - ini).inMilliseconds
+    check decorridoMs < 30_000
+    when defined(windows):
+      let tentativasAntesStopwords = tentativasOffline()
+      check tentativasAntesStopwords > tentativasAntes
 
     # Consulta vazia/so stopwords: nao busca lixo (nem chama
     # curl: "not found" fora da saida), aviso/erro claro.
@@ -933,6 +1007,8 @@ Fixo: protocolo, restricoes e criterios de verificacao. Variavel: dados de cada 
     check stopJson["nota"].getInt() == 100
     check stopJson["fontes"].len == 0
     check "sem assunto" in stopJson["aviso_pesquisa"].getStr()
+    when defined(windows):
+      check tentativasOffline() == tentativasAntesStopwords
 
     # Cache corrompido (estrutura errada + futuro): miss sem
     # crash, tenta a rede, aviso normal. O arquivo ruim NAO e
