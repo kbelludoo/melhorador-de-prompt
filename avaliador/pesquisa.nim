@@ -1992,16 +1992,28 @@ proc fonteEspanholUrl*(f: Fonte): bool =
       inc pt
   es >= 4 and es > 2 * pt
 
+proc penalidadeTipoPagina*(f: Fonte,
+                           consulta: string): int
+  ## Declarada aqui, definida apos metaDocumento/
+  ## catalogoTudoPara/temPrecoMonetario/
+  ## negaTermoConsulta: penalidade unica do tipo da
+  ## pagina (ciclo 222).
+
 proc pontuarFonte(f: Fonte, termos: seq[string],
                   consulta: string): int =
   ## Melhor fonte do dominio: cobertura do assunto, titulo do
   ## assunto, frase especifica no trecho e Wikipedia pesam;
   ## tamanho do trecho so desempata (teto p/ nao premiar verboso).
+  ## Ciclo 222 (estrutural): a penalidade do tipo da pagina
+  ## entra aqui tambem -- antes ela so valia na cobertura do
+  ## ESCOPO, e o rigor leve (escolherFonteLeve) e o dedupe
+  ## por dominio escolhiam a loja/meta que o ESCOPO ja
+  ## rebaixava. Uma regra so, tres caminhos.
   let a = f.acertos(termos)
   result = a.assunto * 10 + a.tituloAssunto * 5 +
     min(f.trecho.len, 300) div 25
   if f.ehWikipedia: result += 8
-  if f.fonteEspanholUrl: result -= 8
+  result -= f.penalidadeTipoPagina(consulta)
   if consulta.len > 0 and
      mencionaEspecificoTexto(f.trecho, consulta):
     result += 12
@@ -2330,6 +2342,179 @@ proc janelaDoFato(texto, consulta: string): string =
   (if inicio > 0: "..." else: "") & texto[inicio ..< fim].strip() &
     (if fim < texto.len: "..." else: "")
 
+proc textoConvite*(texto: string): bool =
+  ## Convite em 2a pessoa / interrogativo /
+  ## exclamativo (ciclo 224, estrutural, regua 7):
+  ## "Voce quer ampliar o seu leque de habilidades
+  ## na pintura?" (aquarela), "Para voce desenhar
+  ## ou mesmo escrever!" (caligrafia), "Quer saber
+  ## mais? Se gostou da manobra..." (parapente,
+  ## regua 6) -- convite ao leitor nao e fato do
+  ## assunto. Pronome de 2a pessoa e pontuacao sao
+  ## gramatica, nao lista de genericos do assunto.
+  let toks = tokensRelevancia(texto)
+  "voce" in toks or "voces" in toks or
+    '?' in texto or '!' in texto
+
+proc textoImperativo*(texto, consulta: string): bool =
+  ## Convite imperativo sem voce/? (ciclo 227,
+  ## estrutural, regua 8): "Aprenda tecnicas de
+  ## manejo da colmeia Langstroth" (apicultura),
+  ## "Calcule o novo tempo de exposicao"
+  ## (fotografia), "Aprenda como usar soda
+  ## caustica" (saboaria) e "Aprenda perspectiva
+  ## com um ponto de fuga" (desenho) abriam o
+  ## ESCOPO -- ordem ao leitor, nao fato do
+  ## assunto. Sinal gramatical, sem lista de
+  ## verbos: a frase comeca com forma de
+  ## imperativo/subjuntivo (-a/-e, fora sufixo de
+  ## substantivo -ia/-cao/-dade/-mento/-agem)
+  ## seguida de complemento (artigo/como/mais/
+  ## tudo/gerundio, ou nome + preposicao); frase
+  ## declarativa comeca com artigo/preposicao ou
+  ## nome + de/do/da ("A trama passa...",
+  ## "Historia da tecelagem..."). "Vamos
+  ## aprender"/"Que tal aprender" idem. Quem
+  ## pede o verbo na consulta mantem a fonte.
+  ## So a 1a frase do fato conta (ciclo 228):
+  ## guia declarativo com "confira se os quadros
+  ## servem" depois do fato nao penaliza, igual
+  ## ao voce do ciclo 224. E imperativo
+  ## encadeado e instrucao, nao convite: "Derreta
+  ## a cera de soja, adicione a essencia e
+  ## despeje no pote" (guia de vela, ciclo 207)
+  ## e passo a passo -- 2+ clausulas imperativas
+  ## na frase isentam; convite e imperativo unico
+  ## com complemento.
+  let toksConsulta = tokensRelevancia(consulta)
+  const funcao = ["para", "como", "onde",
+    "quando", "sobre", "entre", "desde", "antes",
+    "depois", "ainda", "assim", "tambem",
+    "apenas", "cada", "toda", "todo", "outra",
+    "outro", "mesma", "mesmo", "primeira",
+    "segunda", "terceira", "ultima"]
+  const preps = ["de", "do", "da", "dos", "das",
+    "para", "com", "em", "no", "na", "nos",
+    "nas", "por", "ao", "aos"]
+  proc infinitivo(t: string): bool =
+    t.len >= 4 and (t.endsWith("ar") or
+      t.endsWith("er") or t.endsWith("ir"))
+  proc formaImperativa(v: string): bool =
+    # Plural -am (ciclo 236, regua 9): "Aprendam a
+    # centragem da argila" (ceramica) e "Descubram
+    # a solda da alianca" (ourivesaria) abriam o
+    # ESCOPO -- imperativo de voces sem o pronome.
+    # Morfologia verbal, sem lista de verbos.
+    v.len >= 4 and v notin toksConsulta and
+      v notin funcao and
+      (v.endsWith("a") or v.endsWith("e") or
+       (v.len >= 6 and v.endsWith("am"))) and
+      not ["ia", "cao", "dade", "mento", "agem",
+           "eza", "ura", "ismo", "ista", "ice",
+           "ude"].anyIt(v.endsWith(it))
+  proc complemento(toks: seq[string],
+                   ini: int): bool =
+    if toks.len - ini < 2: return false
+    let c = toks[ini + 1]
+    if c in ["a", "o", "os", "as", "um", "uma",
+             "como", "mais", "tudo", "agora",
+             "ja"]:
+      return true
+    # Complemento de classe fechada (ciclo 236,
+    # regua 9): possessivo/demonstrativo e o objeto
+    # do convite -- "Transforme sua janela com
+    # vitral", "Renove seu banheiro com mosaico",
+    # "Guarde esta tecnica de cestaria", "Assine
+    # nossa newsletter de trico" escapavam porque
+    # o complemento nao era artigo. "Siga para
+    # mais tinturaria natural" idem: para + mais/
+    # artigo e destino do convite, nao sujeito
+    # ("Massa para pao cresce" nao casa: para +
+    # nome comum fica fora).
+    if c in ["seu", "sua", "meu", "minha",
+             "nosso", "nossa", "este", "esta",
+             "esse", "essa", "isto", "isso",
+             "aquele", "aquela"]:
+      return true
+    if c == "para" and toks.len - ini >= 3 and
+       toks[ini + 2] in ["mais", "mai", "a", "o",
+                         "as", "os", "um", "uma"]:
+      # tokensRelevancia singulariza: mais -> mai.
+      return true
+    # Objeto direto do assunto (ciclo 236):
+    # "Aprenda costura e modelagem" escapava
+    # (nome + e, sem preposicao) e "Aprenda
+    # ceramica hoje" idem. Nome da consulta logo
+    # apos a forma e objeto, nao sujeito.
+    if c in toksConsulta:
+      return true
+    # Imperativo + numero (ciclo 233, regua 8):
+    # "Conheca 7 tecnicas de encaixe em
+    # marcenaria" abria o ESCOPO -- lista
+    # numerada de convite, complemento e a
+    # quantidade.
+    if c.len >= 1 and c.allIt(it.isDigit):
+      return true
+    if c.len >= 5 and (c.endsWith("ando") or
+        c.endsWith("endo") or c.endsWith("indo")):
+      return true
+    # Nome + preposicao so com o assunto perto
+    # (ciclo 236, regua 9): "Aprenda tecnicas de
+    # manejo" (manejo na consulta) e convite, mas
+    # o sujeito declarativo "Agulha fina de ponta
+    # esferica atravessa a malha" (costura) e
+    # "Lamina fina de aco carbono desliza no
+    # couro" (navalha) eram penalizados como
+    # imperativo invertido -- adjetivo + de +
+    # nome fora da consulta e sujeito com verbo
+    # depois, nao ordem. Nome + adjetivo +
+    # preposicao + assunto idem ("Aprenda
+    # tecnicas novas de manejo").
+    if toks.len - ini >= 4 and c.len >= 4 and
+       c notin funcao and c notin preps and
+       toks[ini + 2] in preps and
+       toks[ini + 3] in toksConsulta:
+      return true
+    toks.len - ini >= 5 and c.len >= 4 and
+      c notin funcao and c notin preps and
+      toks[ini + 3] in preps and
+      toks[ini + 4] in toksConsulta
+  let frases = dividirFrases(texto)
+  if frases.len == 0: return false
+  let frase = frases[0]
+  let toks = tokensRelevancia(frase)
+  if toks.len >= 2 and toks[0] == "vamos" and
+     infinitivo(toks[1]):
+    return true
+  if toks.len >= 3 and toks[0] == "que" and
+     toks[1] == "tal" and infinitivo(toks[2]):
+    return true
+  var ini = 0
+  if toks.len > 0 and toks[0] == "nao": ini = 1
+  if toks.len - ini < 3: return false
+  if not formaImperativa(toks[ini]) or
+     not complemento(toks, ini):
+    return false
+  # Imperativo encadeado = instrucao (ciclo 228):
+  # outra clausula imperativa apos virgula ou
+  # "e <imperativo>" na mesma frase isenta.
+  var clausulas = 1
+  for seg in frase.split({',', ';'})[1 .. ^1]:
+    let st = tokensRelevancia(seg)
+    var si = 0
+    if st.len > 0 and st[0] == "e": si = 1
+    if st.len - si >= 2 and
+       formaImperativa(st[si]) and
+       complemento(st, si):
+      inc clausulas
+  for i in ini + 2 ..< toks.len - 1:
+    if toks[i] == "e" and
+       formaImperativa(toks[i + 1]) and
+       complemento(toks, i + 1):
+      inc clausulas
+      break
+  clausulas < 2
+
 proc fatoDoEscopo*(f: Fonte, consulta: string): string =
   ## Fato citado da fonte: a frase do trecho que menciona o termo
   ## especifico, se houver; senao o comeco do trecho (generico,
@@ -2390,6 +2575,13 @@ proc fatoDoEscopo*(f: Fonte, consulta: string): string =
         # frase que cita o especificador e a do assunto.
         for esp in termosCurtosEspecificadores(consulta):
           if esp in toks: result += 2
+        # Frase convite (ciclo 224): pergunta/2a
+        # pessoa nao rouba o fato da frase
+        # declarativa do assunto na mesma fonte.
+        # Imperativo idem (ciclo 227).
+        if textoConvite(frase) or
+           textoImperativo(frase, consulta):
+          result -= 2
       let frases = dividirFrases(trecho)
       if frases.len >= 2:
         # Empate de pontos: vence a frase com o principal
@@ -2538,6 +2730,445 @@ proc metaDocumento*(f: Fonte, consulta: string): bool =
          "explica", "aborda", "trata", "detalha"]:
       return true
 
+proc metaPaginaDemonstrativo*(f: Fonte,
+                              consulta: string): bool =
+  ## Meta-pagina com demonstrativo (ciclo 223,
+  ## estrutural, regua 7): "Este e um guia de reparo
+  ## simples para restaurar rolamentos de skate",
+  ## "preparou este guia util sobre turbina eolica",
+  ## "os objetivos deste trabalho foram avaliar a
+  ## alface em hidroponia" e "neste artigo vai poder
+  ## ficar a conhecer a poda do bonsai" abriam o
+  ## ESCOPO -- o trecho fala DA pagina, nao do
+  ## assunto, igual ao meta-documento (ciclo 219).
+  ## Demonstrativo (classe fechada) a ate 3 tokens de
+  ## um tipo de documento; quem pede esse tipo
+  ## (guia/video/trabalho na consulta) mantem.
+  let toksConsulta = tokensRelevancia(consulta)
+  let seq = tokensRelevancia(f.trecho)
+  const demonstrativos = ["este", "esta", "estes",
+    "estas", "neste", "nesta", "nestes", "nestas",
+    "nesse", "nessa", "deste", "desta", "destes",
+    "destas", "desse", "dessa"]
+  const tipos = ["guia", "documento", "artigo",
+    "texto", "video", "tutorial", "post",
+    "trabalho", "pagina", "manual"]
+  for i in 0 ..< seq.len:
+    if seq[i] in demonstrativos:
+      for j in i + 1 .. min(i + 3, seq.len - 1):
+        if seq[j] in tipos and
+           seq[j] notin toksConsulta:
+          return true
+
+proc fatoConvite*(f: Fonte, consulta: string): bool =
+  ## O fato que abriria o ESCOPO e convite ao leitor
+  ## (ciclo 224): penalidade na fonte, guia
+  ## declarativo abre. Quem pede pergunta/quiz/
+  ## voce mantem a fonte. So o fato escolhido conta:
+  ## guia com "voce" numa frase depois do fato
+  ## declarativo nao penaliza.
+  let toksConsulta = tokensRelevancia(consulta)
+  if toksConsulta.anyIt(it in
+       ["voce", "voces", "pergunta", "quiz",
+        "questionario"]):
+    return false
+  let fato = fatoDoEscopo(f, consulta)
+  textoConvite(fato) or
+    textoImperativo(fato, consulta)
+
+proc fatoInstitucional*(f: Fonte,
+                        consulta: string): bool =
+  ## Pagina institucional (ciclo 225, estrutural,
+  ## regua 7): "somos a Ferreiro Artesao, dedicada
+  ## a criacao das mais finas facas e laminas"
+  ## abria o ESCOPO de "ferreiro forja lamina
+  ## tempera aco" -- apresentacao da empresa, nao
+  ## fato do assunto. Copula de 1a pessoa do plural
+  ## no fato escolhido; "nossos exemplares" de guia
+  ## declarativo nao penaliza (possessivo sozinho e
+  ## fraco). Quem pede empresa/sobre mantem.
+  let toksConsulta = tokensRelevancia(consulta)
+  if toksConsulta.anyIt(it in
+       ["empresa", "somo", "sobre", "institucional"]):
+    return false
+  let seq = tokensRelevancia(
+    fatoDoEscopo(f, consulta))
+  # tokensRelevancia singulariza: somos -> somo.
+  if "somo" in seq:
+    return true
+  # 1a pessoa do plural unica (ciclo 241, regua
+  # 9): "Trabalhamos com funilaria de lata",
+  # "Atendemos curtume de couro" e "Usamos
+  # cookies para melhorar sua experiencia"
+  # (yoga) abriam o ESCOPO sem o somos -- a
+  # empresa/o site se apresenta. Forma -amos/
+  # -emos/-imos e morfologia, sem lista de
+  # verbos (nome em -mos singulariza e sai).
+  # Encadeada e instrucao/receita, igual
+  # imperativo encadeado (ciclo 228):
+  # "Misturamos a farinha e assamos o bolo"
+  # nao penaliza.
+  var primeiraPlural = 0
+  # Fato bruto, nao tokensRelevancia: ele
+  # singulariza o -s final (trabalhamos ->
+  # trabalhamo) e -imo de nome (maximo) viraria
+  # falso verbo.
+  for palavra in strutils.splitWhitespace(
+      fatoDoEscopo(f, consulta)):
+    let t = semAcento(palavra.strip(chars =
+      {'.', ',', ';', ':', '!', '?', '"', '\'',
+       '(', ')'}))
+    if t.len >= 6 and t notin toksConsulta and
+       (t.endsWith("amos") or t.endsWith("emos") or
+        t.endsWith("imos")):
+      inc primeiraPlural
+  primeiraPlural == 1
+
+proc paginaCurso*(f: Fonte, consulta: string): bool =
+  ## Pagina de curso (ciclo 229, estrutural,
+  ## regua 8): "Curso de Tear manual e tecelagem
+  ## artesanal online gratis" com ementa e
+  ## "Certificado: R$ 4,90" seguia abrindo o
+  ## ESCOPO da tecelagem mesmo com o preco em
+  ## peso 16 (ciclo 226) -- o titulo cobre o
+  ## pedido inteiro. "O curso contempla a
+  ## confeccao de um caderno... costura copta"
+  ## abria o da encadernacao. Tipo da pagina,
+  ## igual video/colecao: "curso" no titulo, no
+  ## caminho da URL ou como sujeito do fato
+  ## ("o curso contempla/oferece/aborda...").
+  ## Quem pede curso/aula mantem a fonte.
+  let toksConsulta = tokensRelevancia(consulta)
+  if toksConsulta.anyIt(it in ["curso", "aula"]):
+    return false
+  if "curso" in tokensRelevancia(f.titulo):
+    return true
+  if "/curso" in f.url.toLowerAscii():
+    return true
+  let seq = tokensRelevancia(
+    fatoDoEscopo(f, consulta))
+  for i in 1 ..< seq.len:
+    if seq[i - 1] == "curso" and seq[i] in
+        ["contempla", "oferece", "aborda",
+         "inclui", "apresenta", "ensina",
+         "mostra", "traz"]:
+      return true
+
+proc boilerplateNavegacao*(f: Fonte,
+                           consulta: string): bool =
+  ## Boilerplate de navegacao de loja (ciclo 230,
+  ## estrutural, regua 8): "Grafico De Bordado
+  ## Ponto Cruz. Pular para o conteudo. Quando os
+  ## resultados de preenchimento automatico
+  ## estiverem disponiveis, use as setas..."
+  ## abria o ESCOPO do bordado -- link de salto e
+  ## busca da loja, nao fato, igual boilerplate
+  ## social (ciclo 170). Frase de interface:
+  ## "(pular|saltar|ir) para o conteudo" ou
+  ## "preenchimento automatico" no trecho.
+  let toksConsulta = tokensRelevancia(consulta)
+  if toksConsulta.anyIt(it in
+       ["pular", "conteudo", "preenchimento"]):
+    return false
+  let seq = tokensRelevancia(f.trecho)
+  for i in 0 ..< seq.len:
+    if i + 3 < seq.len and seq[i] in
+        ["pular", "saltar", "ir"] and
+       seq[i + 1] == "para" and seq[i + 2] == "o" and
+       seq[i + 3] == "conteudo":
+      return true
+    if i + 1 < seq.len and
+       seq[i] == "preenchimento" and
+       seq[i + 1] == "automatico":
+      return true
+
+proc boilerplateLojaLeitura*(f: Fonte,
+                             consulta: string): bool =
+  ## Boilerplate de loja/leitura (ciclo 240,
+  ## estrutural, regua 9): "frete gratis para
+  ## todo o Brasil" (sapataria) e "em estoque,
+  ## envio em 24 horas" (selaria) abriam o
+  ## ESCOPO sem preco monetario -- condicao de
+  ## venda, nao fato, igual preco (ciclo 217)
+  ## sem o simbolo. "Tempo de leitura: 6
+  ## minutos" e breadcrumb "Inicio > Bebidas >
+  ## Kombucha" idem: interface da pagina, igual
+  ## boilerplate de navegacao (ciclo 230).
+  ## Frase de interface de classe fechada no
+  ## trecho; quem pede frete/estoque/envio/
+  ## leitura mantem a fonte.
+  let toksConsulta = tokensRelevancia(consulta)
+  if toksConsulta.anyIt(it in
+       ["frete", "estoque", "envio", "leitura"]):
+    return false
+  if f.trecho.count('>') >= 2:
+    return true
+  let seq = tokensRelevancia(f.trecho)
+  for i in 0 ..< seq.len:
+    if i + 1 < seq.len and
+       ((seq[i] == "frete" and
+         # tokensRelevancia singulariza:
+         # gratis -> gratil.
+         seq[i + 1] in ["gratis", "gratil",
+                        "gratuito"]) or
+        (seq[i] == "em" and
+         seq[i + 1] == "estoque") or
+        (seq[i] == "envio" and
+         seq[i + 1] == "imediato")):
+      return true
+    if i + 2 < seq.len and seq[i] == "tempo" and
+       seq[i + 1] == "de" and
+       seq[i + 2] == "leitura":
+      return true
+    if i + 3 < seq.len and seq[i] == "envio" and
+       seq[i + 1] == "em" and
+       seq[i + 2].len >= 1 and
+       seq[i + 2].allIt(it.isDigit) and
+       seq[i + 3] in ["hora", "dia"]:
+      return true
+
+proc metaTerceiraPessoa*(f: Fonte,
+                         consulta: string): bool =
+  ## Meta em 3a pessoa (ciclo 231, estrutural,
+  ## regua 8): "Ele explica como conhecer os
+  ## dedos da mao direita e as cordas do violao,
+  ## e ensina exercicios de dedilhado" abria o
+  ## ESCOPO do violao e "Ele aborda a escolha de
+  ## fibras..." o da tecelagem -- resumo sobre o
+  ## autor/pagina, nao fato, igual meta-documento
+  ## (ciclo 219) com pronome no lugar do tipo.
+  ## Coocorrencia "ele/ela <verbo de resumo>" no
+  ## fato escolhido; "Ela usa de 2 a 5 linhas"
+  ## (overloque) e fato e nao penaliza.
+  let seq = tokensRelevancia(
+    fatoDoEscopo(f, consulta))
+  for i in 1 ..< seq.len:
+    if seq[i - 1] in ["ele", "ela"] and seq[i] in
+        ["explica", "ensina", "aborda",
+         "apresenta", "mostra", "descreve",
+         "detalha", "traz"]:
+      return true
+
+proc metaPrimeiraPessoa*(f: Fonte,
+                         consulta: string): bool =
+  ## Meta em 1a pessoa / do autor (ciclo 237,
+  ## estrutural, regua 9): "Mostro a maturacao
+  ## do queijo na queijaria", "Ensino a
+  ## defumacao da linguica" e "Explico a torra
+  ## do grao de cafe" abriam o ESCOPO -- o autor
+  ## se apresenta, nao e fato, igual meta em 3a
+  ## pessoa (ciclo 231) sem o pronome. Forma de
+  ## 1a pessoa do singular (-o) abrindo a frase
+  ## com artigo/como/assunto logo depois e
+  ## morfologia, sem lista de verbos: sujeito
+  ## nome em -o leva adjetivo/preposicao depois
+  ## ("Torno eletrico de ceramica gira",
+  ## "Ensino medio de qualidade"), nao artigo.
+  ## "O autor explica a tipografia" idem: autor
+  ## como sujeito + forma verbal -a/-e. Quem
+  ## pede autor ou o verbo mantem a fonte.
+  let toksConsulta = tokensRelevancia(consulta)
+  let frases = dividirFrases(
+    fatoDoEscopo(f, consulta))
+  if frases.len == 0: return false
+  let toks = tokensRelevancia(frases[0])
+  if toks.len < 3: return false
+  var ini = 0
+  if toks[0] in ["hoje", "agora", "aqui"]:
+    ini = 1
+  if toks.len - ini >= 3:
+    let v = toks[ini]
+    let c = toks[ini + 1]
+    if v.len >= 5 and v.endsWith("o") and
+       v notin toksConsulta and
+       (c in ["a", "o", "os", "as", "um", "uma",
+              "como"] or c in toksConsulta):
+      return true
+  if "autor" in toksConsulta or
+     "autora" in toksConsulta:
+    return false
+  var posAutor = -1
+  if toks[0] in ["autor", "autora"]:
+    posAutor = 0
+  elif toks.len >= 3 and
+       toks[0] in ["o", "a"] and
+       toks[1] in ["autor", "autora"]:
+    posAutor = 1
+  if posAutor >= 0 and toks.len > posAutor + 1:
+    let v = toks[posAutor + 1]
+    if v.len >= 4 and v notin toksConsulta and
+       (v.endsWith("a") or v.endsWith("e")) and
+       v notin ["de", "do", "da", "em", "no",
+                "na", "com", "para"]:
+      return true
+
+proc fatoInfinitivo*(f: Fonte,
+                     consulta: string): bool =
+  ## Ementa/objetivo em infinitivo (ciclo 232,
+  ## estrutural, regua 8): "Tracar, cortar e
+  ## ajustar um rabo de andorinha simples para
+  ## unir os cantos de uma caixa" abria o ESCOPO
+  ## da marcenaria -- lista de objetivos de
+  ## aprendizagem, nao fato. A 1a frase comeca
+  ## com infinitivo (-ar/-er/-ir) seguido de
+  ## outro infinitivo, artigo, "como" ou termo
+  ## da consulta ("Aprender tecelagem...").
+  ## Quem pede o verbo mantem a fonte.
+  let toksConsulta = tokensRelevancia(consulta)
+  let frases = dividirFrases(
+    fatoDoEscopo(f, consulta))
+  if frases.len == 0: return false
+  let toks = tokensRelevancia(frases[0])
+  if toks.len < 2: return false
+  let v = toks[0]
+  if v.len < 5 or v in toksConsulta:
+    return false
+  if not (v.endsWith("ar") or v.endsWith("er") or
+          v.endsWith("ir")):
+    return false
+  let c = toks[1]
+  c in ["a", "como", "o", "os", "as", "um",
+        "uma"] or c in toksConsulta or
+    (c.len >= 4 and (c.endsWith("ar") or
+      c.endsWith("er") or c.endsWith("ir")))
+
+proc fatoEmenta*(f: Fonte, consulta: string): bool =
+  ## Ementa em gerundio / modulo numerado (ciclo
+  ## 238, estrutural, regua 9): "Aquecendo a cana
+  ## no forno, coletando o vidro soprado e
+  ## moldando a peca" (vidro) e "Desmontando o
+  ## relogio, limpando a engrenagem e revisando
+  ## o calibre" (relojoaria) abriam o ESCOPO --
+  ## lista de objetivos em gerundio, igual ementa
+  ## em infinitivo (ciclo 232) noutra forma
+  ## verbal. Frase abre em gerundio e encadeia
+  ## 2+ gerundios; gerundio unico de guia
+  ## ("Aquecendo a cana, o vidro amolece") e fato
+  ## e nao penaliza. "Modulo 1: telescopio e
+  ## montagem. Modulo 2: alinhamento" (astronomia)
+  ## idem: unidade curricular numerada abrindo o
+  ## fato. Quem pede modulo/aula mantem a fonte.
+  let toksConsulta = tokensRelevancia(consulta)
+  let fato = fatoDoEscopo(f, consulta)
+  let frases = dividirFrases(fato)
+  if frases.len == 0: return false
+  let toks = tokensRelevancia(frases[0])
+  if toks.len >= 3:
+    proc gerundio(t: string): bool =
+      t.len >= 6 and (t.endsWith("ando") or
+        t.endsWith("endo") or t.endsWith("indo"))
+    if gerundio(toks[0]) and toks[0] notin toksConsulta:
+      var gerundios = 0
+      for t in tokensRelevancia(fato):
+        if gerundio(t): inc gerundios
+      if gerundios >= 2:
+        return true
+    if toks[0] in ["modulo", "unidade", "aula",
+                   "licao", "capitulo"] and
+       toks[0] notin toksConsulta and
+       toks[1].len >= 1 and
+       toks[1].allIt(it.isDigit):
+      return true
+
+proc fatoVideo*(f: Fonte, consulta: string): bool =
+  ## Fato que menciona o video (ciclo 234,
+  ## estrutural, regua 8): curso caiu e o ESCOPO
+  ## da encadernacao abriu com "No video de hoje
+  ## mostro detalhadamente como fazer a costura
+  ## copta" -- apresentacao da midia, nao fato,
+  ## igual meta-pagina tipo video (ciclo 223)
+  ## sem demonstrativo. "video" no fato
+  ## escolhido; quem pede video/gravar/camera
+  ## mantem a fonte.
+  let toksConsulta = tokensRelevancia(consulta)
+  if toksConsulta.anyIt(it in
+       ["video", "gravar", "camera", "filmar"]):
+    return false
+  "video" in tokensRelevancia(
+    fatoDoEscopo(f, consulta))
+
+proc tituloCaixaAlta*(f: Fonte,
+                      consulta: string): bool =
+  ## Titulo de produto em caixa alta (ciclo 239,
+  ## estrutural, regua 9): "KIT ESCALADA CORDA
+  ## MOSQUETAO CADEIRINHA COMPLETO" e "DRONE FPV
+  ## BATERIA HELICE PROFISSIONAL NOVO" abriam o
+  ## ESCOPO -- anuncio de marketplace gritando as
+  ## palavras-chave, sem preco, sem /produto/ e
+  ## sem dominio no titulo. Sinal tipografico:
+  ## titulo longo quase todo em maiusculas e
+  ## vitrine, nao fato; guia assina em caixa
+  ## normal e sigla solta (NIM, FPV) nao chega
+  ## ao limiar. Quem pede termo em caixa alta
+  ## na consulta mantem a fonte.
+  for palavra in strutils.splitWhitespace(consulta):
+    let limpa = palavra.strip(chars = {'.', ',',
+      ';', ':', '!', '?', '"', '\'', '(', ')'})
+    if limpa.len >= 4 and
+       limpa == limpa.toUpperAscii() and
+       limpa.anyIt(it.isAlphaAscii):
+      return false
+  if tokensRelevancia(f.titulo).len < 4:
+    return false
+  var maiusculas, minusculas = 0
+  for c in semAcentoCaixa(f.titulo):
+    if c in 'A' .. 'Z': inc maiusculas
+    elif c in 'a' .. 'z': inc minusculas
+  maiusculas >= 20 and
+    maiusculas * 5 >= (maiusculas + minusculas) * 4
+
+proc fatoPerguntaTransacao*(f: Fonte,
+                            consulta: string): bool =
+  ## Pergunta indireta / transacao / evento
+  ## (ciclo 242, estrutural, regua 9): "Quer
+  ## fazer papel marmorizado com tinta na agua"
+  ## sem "?" nem voce, "Alguem sabe por que meu
+  ## croche enrola" (forum), "Vendo impressora
+  ## de resina, retirar no local", "Vaga para
+  ## robotica com arduino" e "Inscricoes abertas
+  ## para macrame no sabado" abriam o ESCOPO --
+  ## convite/pergunta/anuncio, nao fato. Sinais
+  ## gramaticais e de tipo da pagina: quer +
+  ## infinitivo abrindo a frase, sujeito
+  ## indefinido alguem + forma verbal, verbo de
+  ## transacao em 1a pessoa abrindo, vaga para
+  ## <assunto> e inscricoes abertas. Quem pede
+  ## pergunta/vaga/venda mantem a fonte.
+  let toksConsulta = tokensRelevancia(consulta)
+  if toksConsulta.anyIt(it in
+       ["pergunta", "quiz", "vaga", "inscricao",
+        "vender", "comprar", "alugar", "vendo",
+        "compro", "alugo"]):
+    return false
+  let fato = fatoDoEscopo(f, consulta)
+  let frases = dividirFrases(fato)
+  if frases.len == 0: return false
+  let toks = tokensRelevancia(frases[0])
+  if toks.len >= 3:
+    let segundo = toks[1]
+    if toks[0] == "quer" and segundo.len >= 4 and
+       (segundo.endsWith("ar") or
+        segundo.endsWith("er") or
+        segundo.endsWith("ir")):
+      return true
+    if toks[0] == "alguem" and segundo.len >= 3 and
+       (segundo.endsWith("a") or
+        segundo.endsWith("e")):
+      return true
+    if toks[0] in ["vendo", "compro", "alugo",
+                   "troco"]:
+      return true
+  let seq = tokensRelevancia(fato)
+  for i in 0 ..< seq.len:
+    if i + 2 < seq.len and seq[i] == "vaga" and
+       seq[i + 1] == "para" and
+       seq[i + 2] in toksConsulta:
+      return true
+    if i + 1 < seq.len and
+       seq[i] == "inscricao" and
+       seq[i + 1] == "aberta":
+      return true
+
 proc catalogoTudoPara*(f: Fonte, consulta: string): bool =
   ## Catalogo de loja (ciclo 221, estrutural):
   ## "Tudo para tornearia de madeira: tornos de
@@ -2588,6 +3219,188 @@ proc negaTermoConsulta*(f: Fonte, consulta: string): bool =
     if seqFonte[i - 1] == "sem" and
        seqFonte[i] in toksConsulta:
       return true
+
+proc penalidadeTipoPagina*(f: Fonte,
+                           consulta: string): int =
+  ## Penalidade unica do tipo da pagina (ciclo 222,
+  ## estrutural): boilerplate social, espanhol, ideias,
+  ## sigla homonima, titulo-dominio, colecao, video,
+  ## negacao, preco, meta-documento e catalogo. Antes
+  ## ela vivia so na cobertura do ESCOPO
+  ## (prePreencherEscopo) e o rigor leve/dedupe por
+  ## dominio (pontuarFonte) escolhiam a vitrine/meta
+  ## que o ESCOPO ja rebaixava. Pesos: 8 leve,
+  ## meta/vitrine 32 (ciclo 243, regua 9: com 24
+  ## o convite do hidromel com titulo-palavra-
+  ## chave inteiro -- tituloAssunto 20 + principal
+  ## 5 + pares da frase no titulo 8 -- ainda
+  ## vencia o guia declarativo de titulo curto
+  ## cobrindo os mesmos 4 termos no trecho; no
+  ## ciclo 235, 16 ja perdia p/ cobertura maior
+  ## na apicultura. Fato declarativo focado abre
+  ## mesmo com titulo curto).
+  # Boilerplate social (ciclo 170, estrutural): trecho de
+  # navegacao de rede social ("157 Followers, 50
+  # Following", "202 subscribers Subscribe") nao e fato
+  # do assunto -- marcador do tipo da pagina, igual
+  # desambiguacao. Penalidade na cobertura: fonte focada
+  # abre o ESCOPO, social entra depois. Marcador pedido
+  # na consulta ("ganhar seguidores") nao penaliza.
+  let toksTrecho = tokensRelevancia(f.trecho)
+  let toksConsulta = tokensRelevancia(consulta)
+  if ["followers", "following", "subscribers",
+      "subscribe", "seguidores", "inscritos"].anyIt(
+        it in toksTrecho and it notin toksConsulta):
+    result += 8
+  # Espanhol declarado na URL (ciclo 175): portugues
+  # focado abre o ESCOPO, espanhol depois/fallback.
+  if f.fonteEspanholUrl:
+    result += 8
+  # Pagina de ideias de plataforma (ciclo 176,
+  # estrutural): "Encontre e salve ideias sobre site
+  # de barbearia no Pinterest" e colecao de imagens,
+  # nao fato do assunto -- marcador da plataforma no
+  # titulo/trecho, igual boilerplate social. Pedido
+  # que cita a plataforma nao penaliza.
+  if "pinterest" in tokensRelevancia(
+       f.titulo & " " & f.trecho) and
+     "pinterest" notin toksConsulta:
+    result += 8
+  # Sigla homonima (ciclo 206, estrutural): termo
+  # curto especificador so em caixa alta na fonte
+  # ("Network Installation Manager (NIM)" do AIX p/
+  # programacao nim) e sigla de outro assunto, nao
+  # a linguagem/nome do pedido em minuscula.
+  # Penalidade: fonte certa abre o ESCOPO. Peso
+  # meta (ciclo 235): sentido errado nao e leve;
+  # com 8 o AIX vencia o dedupe da fonte certa
+  # penalizada como convite ("create a basic
+  # http server in nim").
+  for esp in termosCurtosEspecificadores(consulta):
+    let bruto = f.titulo & " " & f.trecho
+    # Ciclo 212: minuscula tem que ser palavra
+    # inteira -- "nimhttp" (comando do AIX) contem
+    # "nim" como substring e escapava da penalidade,
+    # abrindo o ESCOPO com clientes NIM do AIX na
+    # regua 4 espacada.
+    var temMinuscula = false
+    for palavra in strutils.splitWhitespace(bruto):
+      if palavra.strip(chars = {'(', ')', '[', ']',
+          '"', '\'', ',', '.', ':', ';', '!', '?'}) ==
+         esp:
+        temMinuscula = true
+    if esp.toUpperAscii() in bruto and
+       not temMinuscula:
+      result += 32
+  # Titulo com o dominio da propria URL (ciclo 207,
+  # estrutural): pagina de produto de loja assina o
+  # titulo com o host ("Vela Aromatica Cera De Soja
+  # - Gardenia - ashowpresente.com.br" p/ vela
+  # aromatica cera soja, fato de venda abrindo o
+  # ESCOPO). Guia/artigo nao assina com o dominio.
+  # Penalidade: fonte focada abre, vitrine depois.
+  let dominio = dominioFonte(f.url)
+  if dominio.len >= 5 and "." in dominio and
+     dominio in f.titulo.toLowerAscii() and
+     dominio notin consulta.toLowerAscii():
+    result += 8
+  # Caminho de colecao/produto na URL (ciclo 211,
+  # estrutural): /collections/ e /produto/ e pagina
+  # de vitrine da loja, nao fato -- "rede descanso
+  # varanda algodao" abria com colecao de loja
+  # (disconnecthome/collections/rede-de-descanso).
+  # Tipo da pagina pelo caminho, igual dicionario.
+  # Penalidade: guia abre, vitrine entra depois.
+  let urlBaixa = f.url.toLowerAscii()
+  if "/collections/" in urlBaixa or
+     "/produto/" in urlBaixa or
+     "/product/" in urlBaixa:
+    result += 8
+  # Descricao de video (ciclo 213, estrutural):
+  # host de video abre o ESCOPO com "Nesse video
+  # vamos falar sobre o GRAFIATO" / "Neste video
+  # mostro..." (pintura grafiato, fotografia
+  # retrato na regua 4) -- apresentacao, nao fato.
+  # Guia em texto abre; video entra depois. Quem
+  # pede video mantem a ordem.
+  if dominio in ["youtube.com", "youtu.be",
+                 "vimeo.com"] and
+     "video" notin toksConsulta:
+    result += 8
+  # Negacao do termo pedido (ciclo 214):
+  # penalidade na cobertura, guia abre e a
+  # fonte da ausencia entra depois.
+  if f.negaTermoConsulta(consulta):
+    result += 8
+  # Preco monetario (ciclo 217): vitrine pelo
+  # padrao R$+numero; guia abre, loja depois.
+  # Quem pede preco/compra mantem a ordem.
+  # Peso 16 (ciclo 226, regua 7): ementa de curso
+  # de tecelagem com "Certificado: R$ 4,90" e
+  # titulo cobrindo o pedido inteiro vencia o
+  # guia com 8, igual meta/catalogo.
+  if f.temPrecoMonetario and
+     not toksConsulta.anyIt(it in
+       ["preco", "comprar", "compra", "custa",
+        "custo", "valor", "loja"]):
+    result += 32
+  # Meta-documento (ciclo 219) e meta-pagina com
+  # demonstrativo (ciclo 223): resumo que fala da
+  # pagina nao abre; guia abre. Peso unico:
+  # titulo do resumo cobre o pedido inteiro
+  # (tituloAssunto*5) e 8 nao vencia o guia.
+  if f.metaDocumento(consulta) or
+     f.metaPaginaDemonstrativo(consulta):
+    result += 32
+  # Fato convite (ciclo 224): mesmo peso do
+  # meta-documento, titulo cobre o pedido.
+  if f.fatoConvite(consulta):
+    result += 32
+  # Fato institucional (ciclo 225): mesmo peso
+  # do meta-documento, titulo cobre o pedido.
+  if f.fatoInstitucional(consulta):
+    result += 32
+  # Catalogo tudo-para (ciclo 221): mesmo peso
+  # do meta-documento, titulo cobre o pedido.
+  if f.catalogoTudoPara(consulta):
+    result += 32
+  # Pagina de curso (ciclo 229): mesmo peso do
+  # meta-documento, titulo cobre o pedido.
+  if f.paginaCurso(consulta):
+    result += 32
+  # Boilerplate de navegacao (ciclo 230), meta
+  # 3a pessoa (ciclo 231) e ementa em infinitivo
+  # (ciclo 232): mesmo peso do meta-documento.
+  if f.boilerplateNavegacao(consulta):
+    result += 32
+  if f.metaTerceiraPessoa(consulta):
+    result += 32
+  # Meta em 1a pessoa / do autor (ciclo 237):
+  # mesmo peso do meta-documento.
+  if f.metaPrimeiraPessoa(consulta):
+    result += 32
+  if f.fatoInfinitivo(consulta):
+    result += 32
+  # Fato que menciona o video (ciclo 234):
+  # mesmo peso do meta-documento.
+  if f.fatoVideo(consulta):
+    result += 32
+  # Ementa em gerundio / modulo numerado (ciclo
+  # 238): mesmo peso do meta-documento.
+  if f.fatoEmenta(consulta):
+    result += 32
+  # Titulo de produto em caixa alta (ciclo 239):
+  # mesmo peso de vitrine do preco monetario.
+  if f.tituloCaixaAlta(consulta):
+    result += 32
+  # Boilerplate de loja/leitura (ciclo 240):
+  # mesmo peso de vitrine do preco monetario.
+  if f.boilerplateLojaLeitura(consulta):
+    result += 32
+  # Pergunta indireta / transacao / evento
+  # (ciclo 242): mesmo peso do meta-documento.
+  if f.fatoPerguntaTransacao(consulta):
+    result += 32
 
 proc prePreencherEscopo*(documento: string, fontes: seq[Fonte],
                          consulta = ""): string =
@@ -2711,113 +3524,9 @@ proc prePreencherEscopo*(documento: string, fontes: seq[Fonte],
       # declarado -- "mudanca de apartamento" abre o ESCOPO,
       # plano de saude com os termos espalhados entra depois.
       result += min(f.paresFraseConsulta(consulta), 2) * 4
-      # Boilerplate social (ciclo 170, estrutural): trecho de
-      # navegacao de rede social ("157 Followers, 50
-      # Following", "202 subscribers Subscribe") nao e fato
-      # do assunto -- marcador do tipo da pagina, igual
-      # desambiguacao. Penalidade na cobertura: fonte focada
-      # abre o ESCOPO, social entra depois. Marcador pedido
-      # na consulta ("ganhar seguidores") nao penaliza.
-      let toksTrecho = tokensRelevancia(f.trecho)
-      let toksConsulta = tokensRelevancia(consulta)
-      if ["followers", "following", "subscribers",
-          "subscribe", "seguidores", "inscritos"].anyIt(
-            it in toksTrecho and it notin toksConsulta):
-        result -= 8
-      # Espanhol declarado na URL (ciclo 175): portugues
-      # focado abre o ESCOPO, espanhol depois/fallback.
-      if f.fonteEspanholUrl:
-        result -= 8
-      # Pagina de ideias de plataforma (ciclo 176,
-      # estrutural): "Encontre e salve ideias sobre site
-      # de barbearia no Pinterest" e colecao de imagens,
-      # nao fato do assunto -- marcador da plataforma no
-      # titulo/trecho, igual boilerplate social. Pedido
-      # que cita a plataforma nao penaliza.
-      if "pinterest" in tokensRelevancia(
-           f.titulo & " " & f.trecho) and
-         "pinterest" notin toksConsulta:
-        result -= 8
-      # Sigla homonima (ciclo 206, estrutural): termo
-      # curto especificador so em caixa alta na fonte
-      # ("Network Installation Manager (NIM)" do AIX p/
-      # programacao nim) e sigla de outro assunto, nao
-      # a linguagem/nome do pedido em minuscula.
-      # Penalidade: fonte certa abre o ESCOPO.
-      for esp in termosCurtosEspecificadores(consulta):
-        let bruto = f.titulo & " " & f.trecho
-        # Ciclo 212: minuscula tem que ser palavra
-        # inteira -- "nimhttp" (comando do AIX) contem
-        # "nim" como substring e escapava da penalidade,
-        # abrindo o ESCOPO com clientes NIM do AIX na
-        # regua 4 espacada.
-        var temMinuscula = false
-        for palavra in strutils.splitWhitespace(bruto):
-          if palavra.strip(chars = {'(', ')', '[', ']',
-              '"', '\'', ',', '.', ':', ';', '!', '?'}) ==
-             esp:
-            temMinuscula = true
-        if esp.toUpperAscii() in bruto and
-           not temMinuscula:
-          result -= 8
-      # Titulo com o dominio da propria URL (ciclo 207,
-      # estrutural): pagina de produto de loja assina o
-      # titulo com o host ("Vela Aromatica Cera De Soja
-      # - Gardenia - ashowpresente.com.br" p/ vela
-      # aromatica cera soja, fato de venda abrindo o
-      # ESCOPO). Guia/artigo nao assina com o dominio.
-      # Penalidade: fonte focada abre, vitrine depois.
-      let dominio = dominioFonte(f.url)
-      if dominio.len >= 5 and "." in dominio and
-         dominio in f.titulo.toLowerAscii() and
-         dominio notin consulta.toLowerAscii():
-        result -= 8
-      # Caminho de colecao/produto na URL (ciclo 211,
-      # estrutural): /collections/ e /produto/ e pagina
-      # de vitrine da loja, nao fato -- "rede descanso
-      # varanda algodao" abria com colecao de loja
-      # (disconnecthome/collections/rede-de-descanso).
-      # Tipo da pagina pelo caminho, igual dicionario.
-      # Penalidade: guia abre, vitrine entra depois.
-      let urlBaixa = f.url.toLowerAscii()
-      if "/collections/" in urlBaixa or
-         "/produto/" in urlBaixa or
-         "/product/" in urlBaixa:
-        result -= 8
-      # Descricao de video (ciclo 213, estrutural):
-      # host de video abre o ESCOPO com "Nesse video
-      # vamos falar sobre o GRAFIATO" / "Neste video
-      # mostro..." (pintura grafiato, fotografia
-      # retrato na regua 4) -- apresentacao, nao fato.
-      # Guia em texto abre; video entra depois. Quem
-      # pede video mantem a ordem.
-      if dominio in ["youtube.com", "youtu.be",
-                     "vimeo.com"] and
-         "video" notin toksConsulta:
-        result -= 8
-      # Negacao do termo pedido (ciclo 214):
-      # penalidade na cobertura, guia abre e a
-      # fonte da ausencia entra depois.
-      if f.negaTermoConsulta(consulta):
-        result -= 8
-      # Preco monetario (ciclo 217): vitrine pelo
-      # padrao R$+numero; guia abre, loja depois.
-      # Quem pede preco/compra mantem a ordem.
-      if f.temPrecoMonetario and
-         not toksConsulta.anyIt(it in
-           ["preco", "comprar", "compra", "custa",
-            "custo", "valor", "loja"]):
-        result -= 8
-      # Meta-documento (ciclo 219): resumo que fala
-      # do documento nao abre; guia abre. Peso 16:
-      # titulo do resumo cobre o pedido inteiro
-      # (tituloAssunto*5) e -8 nao vencia o guia.
-      if f.metaDocumento(consulta):
-        result -= 16
-      # Catalogo tudo-para (ciclo 221): mesmo peso
-      # do meta-documento, titulo cobre o pedido.
-      if f.catalogoTudoPara(consulta):
-        result -= 16
+      # Tipo da pagina (ciclo 222): penalidade unica,
+      # mesma do rigor leve e do dedupe por dominio.
+      result -= f.penalidadeTipoPagina(consulta)
     var melhorWiki, melhorOutra = -1
     for f in doAssunto:
       if f.ehWikipedia:
