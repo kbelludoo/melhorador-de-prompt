@@ -86,9 +86,11 @@ proc prepararConsoleUtf8*() =
     discard setConsoleOutputCP(65001)
     discard setConsoleCP(65001)
 
-proc argumentosUtf8*(): seq[string] =
+proc argumentosUtf8*(rejeitarUtf16Invalido = false): seq[string] =
   ## Argumentos sem o nome do programa, sempre em UTF-8. No
   ## Windows le a linha larga; qualquer falha cai no argv comum.
+  ## Modo estrito da CLI rejeita substitutos UTF-16 soltos, sem
+  ## confundir U+FFFD legitimo com conversao invalida.
   when defined(windows):
     var total: cint = 0
     let argv = commandLineToArgvW(getCommandLineW(), addr total)
@@ -100,8 +102,25 @@ proc argumentosUtf8*(): seq[string] =
         while argv[i][j] != 0:
           unidades.add(argv[i][j])
           inc j
+        if rejeitarUtf16Invalido:
+          var k = 0
+          while k < unidades.len:
+            let u = unidades[k]
+            inc k
+            if u in 0xD800'u16 .. 0xDBFF'u16:
+              if k >= unidades.len or unidades[k] notin
+                  0xDC00'u16 .. 0xDFFF'u16:
+                raise newException(ValueError,
+                  "Argumento UTF-16 invalido. Informe um pedido curto em UTF-8.")
+              inc k
+            elif u in 0xDC00'u16 .. 0xDFFF'u16:
+              raise newException(ValueError,
+                "Argumento UTF-16 invalido. Informe um pedido curto em UTF-8.")
         result.add(utf16ParaUtf8(unidades))
       return
+    if rejeitarUtf16Invalido:
+      raise newException(ValueError,
+        "Nao consegui interpretar os argumentos UTF-16.")
   commandLineParams()
 
 # --- Arquivo sob concorrencia: escrita atomica e trava exclusiva ---
