@@ -1,6 +1,8 @@
 ## Testes de caixa-preta da CLI corretor-cego (prompt/check/bundle/record/
 ## next/status), exercitando o binario compilado como um usuario faria.
 import std/[unittest, os, osproc, strutils, json, sha1, times, streams]
+when defined(windows):
+  import teste_pipe_windows
 
 proc acharRaiz(): string =
   for cand in [parentDir(parentDir(currentSourcePath())),
@@ -29,6 +31,22 @@ proc run(args: openArray[string]): tuple[outp: string, code: int] =
   for a in args: cmd.add(" " & quoteShell(a))
   let (o, c) = execCmdEx(cmd)
   result = (outp: o, code: c)
+
+proc pipeQuebrado(exe: string, args: openArray[string]):
+    tuple[lidos, code: int] =
+  when defined(windows):
+    # std/osproc Windows owns the output handle. Closing its stream
+    # and later p.close() asserts; use an independent Win32 pipe.
+    let r = runWindowsFixture(exe, args, cutAfter = 80)
+    result = (r.outp.len, r.code)
+  else:
+    let p = startProcess(exe, args = args,
+                         options = {poUsePath, poStdErrToStdOut})
+    var buf = newString(80)
+    let lidos = p.outputStream.readData(addr buf[0], 80)
+    p.outputStream.close()
+    result = (lidos, p.waitForExit())
+    p.close()
 
 suite "corretor-cego CLI":
   setup:
@@ -1338,8 +1356,31 @@ Fixo: protocolo, restricoes e criterios de verificacao. Variavel: dados de cada 
   test "ciclo25: prompt vazio, so espacos ou fora de UTF-8 e erro":
     # Antes: molde com VISAO vazia e exit 0, diferente do
     # melhorar/refine que ja davam erro claro.
-    for pedido in ["", "   ", "\xFF\xFE"]:
+    for pedido in ["", "   "]:
       let r = run(["prompt", pedido])
+      check r.code == 1
+      check "Informe um pedido curto em UTF-8" in r.outp
+      check "[VISAO]" notin r.outp
+    when defined(windows):
+      # Windows argv is UTF-16. Passing invalid UTF-8 through
+      # execCmdEx silently replaces the bytes before the CLI sees
+      # them. Exercise malformed UTF-16 directly via CreateProcessW.
+      for raw in [@[0xD800'u16], @[0xDC00'u16], @[0xD800'u16, 0x0061'u16]]:
+        let r = runWindowsFixture(cli, ["prompt"], rawTail = raw)
+        check r.code == 1
+        check "Informe um pedido curto em UTF-8" in r.outp
+        check "[VISAO]" notin r.outp
+      # A real replacement character and a well-formed surrogate
+      # pair are valid Unicode, not malformed input.
+      let legit = runWindowsFixture(cli, ["prompt"], rawTail = @[0xFFFD'u16])
+      check legit.code == 0
+      check "[VISAO] \xEF\xBF\xBD" in legit.outp
+      let pair = runWindowsFixture(cli, ["prompt"],
+                                  rawTail = @[0xD83D'u16, 0xDE00'u16])
+      check pair.code == 0
+      check "[VISAO] \xF0\x9F\x98\x80" in pair.outp
+    else:
+      let r = run(["prompt", "\xFF\xFE"])
       check r.code == 1
       check "Informe um pedido curto em UTF-8" in r.outp
       check "[VISAO]" notin r.outp
@@ -1514,14 +1555,9 @@ Fixo: protocolo, restricoes e criterios de verificacao. Variavel: dados de cada 
     for i in 1 .. 9000:
       texto.add("palavra teste relatorio vendas numero 123\n")
     writeFile(grande, texto)
-    let p = startProcess(cli, args = ["refine", grande],
-                         options = {poUsePath, poStdErrToStdOut})
-    var buf = newString(80)
-    let lidos = p.outputStream.readData(addr buf[0], 80)
-    check lidos == 80
-    p.outputStream.close()
-    check p.waitForExit() == 141
-    p.close()
+    let p = pipeQuebrado(cli, ["refine", grande])
+    check p.lidos == 80
+    check p.code == 141
     # Saida inteira para consumidor que le tudo: exit normal.
     let r = run(["refine", grande])
     check r.code == 0
@@ -1546,22 +1582,15 @@ Fixo: protocolo, restricoes e criterios de verificacao. Variavel: dados de cada 
       texto.add("palavra teste relatorio vendas numero 123\n")
     writeFile(grande, texto)
     # montar_pacote: pacote > 300 KB, consumidor fecha apos 80 B.
-    let pm = startProcess(montar, args = ["--pedido", grande,
+    let pm = pipeQuebrado(montar, ["--pedido", grande,
       "--evidencia", grande, "--rodada", "1",
-      "--max-evidencia", "1000000"],
-      options = {poUsePath, poStdErrToStdOut})
-    var buf = newString(80)
-    check pm.outputStream.readData(addr buf[0], 80) == 80
-    pm.outputStream.close()
-    check pm.waitForExit() == 141
-    pm.close()
+      "--max-evidencia", "1000000"])
+    check pm.lidos == 80
+    check pm.code == 141
     # avaliar_prompt --refinar: saida grande, mesmo corte.
-    let pa = startProcess(avaliar, args = [grande, "--refinar"],
-                          options = {poUsePath, poStdErrToStdOut})
-    check pa.outputStream.readData(addr buf[0], 80) == 80
-    pa.outputStream.close()
-    check pa.waitForExit() == 141
-    pa.close()
+    let pa = pipeQuebrado(avaliar, [grande, "--refinar"])
+    check pa.lidos == 80
+    check pa.code == 141
     # Consumidor que le tudo: codigos normais preservados.
     let (outM, codeM) = execCmdEx(quoteShell(montar) &
       " --pedido " & quoteShell(grande) & " --evidencia " &

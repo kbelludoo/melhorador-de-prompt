@@ -972,14 +972,14 @@ proc cmdStatus(o: Opcoes): int =
 
 when isMainModule:
   prepararConsoleUtf8()
-  let args = argumentosUtf8()
-  if args.len == 0 or args[0] in ["--help", "-h", "help"]:
-    ajuda()
-    sairCli(0)
-  if args[0] in ["--version", "-v", "version"]:
-    echo "corretor-cego ", Versao
-    sairCli(0)
   try:
+    let args = argumentosUtf8(rejeitarUtf16Invalido = true)
+    if args.len == 0 or args[0] in ["--help", "-h", "help"]:
+      ajuda()
+      sairCli(0)
+    if args[0] in ["--version", "-v", "version"]:
+      echo "corretor-cego ", Versao
+      sairCli(0)
     let o = parseOpcoes(args[1 .. ^1])
     validarComando(args[0], o)
     if args[0] in ["prompt", "melhorar", "check", "refine",
