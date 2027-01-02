@@ -5043,3 +5043,129 @@ suite "concorrencia e relogio (ciclo 27, sem rede)":
     let sobra = restanteSegundos(prazo)
     check sobra > 9.0 and sobra <= 10.0
     check restanteSegundos(agoraMonotonico() - 1.0) == 0.0
+
+  test "ciclo222 restrito: preserva fatos legitimos e ordem do ESCOPO":
+    type Caso = tuple[nome, consulta, titulo, fato, generico: string]
+    let casos: seq[Caso] = @[
+      ("matematica", "logica comparacao numeros", "Logica comparacao numeros",
+       "A logica de comparacao de numeros exige a > b > c para ordenar tres valores e comparar os limites.",
+       "Logica comparacao numeros: orientacoes gerais."),
+      ("orcamento", "orcamento biblioteca municipal", "Orcamento biblioteca municipal",
+       "O orcamento da biblioteca municipal reservado para livros e de R$ 120,00 em um exemplo sintetico.",
+       "O orcamento da biblioteca municipal cobre atividades planejadas."),
+      ("instrucao", "preparo cha temperatura", "Preparo cha temperatura",
+       "Aqueça o cha a temperatura de 80 graus para o preparo e aguarde dois minutos antes de servir.",
+       "O preparo de cha depende da temperatura."),
+      ("codec", "codec compressao bitrate", "Codec compressao bitrate",
+       "O codec de compressao reduz o bitrate do video ao remover redundancia espacial mantendo detalhes.",
+       "O codec de compressao controla o bitrate."),
+      ("titulo", "acessibilidade contraste texto", "ACESSIBILIDADE CONTRASTE TEXTO GUIA OFICIAL",
+       "A acessibilidade do texto requer contraste de 4,5 entre a fonte e o fundo neste exemplo.",
+       "A acessibilidade depende do contraste do texto."),
+      ("experimento", "latencia leitura disco", "Latencia leitura disco",
+       "Medimos a latencia de leitura do disco em amostra controlada e obtivemos 42 ms.",
+       "A latencia de leitura do disco varia conforme a amostra."),
+      ("operador", "operador logico negacao", "Operador logico negacao",
+       "O operador logico de negacao usa a notacao ! para inverter valores booleanos.",
+       "O operador logico de negacao atua nos valores."),
+      ("infinitivo", "media numeros calculo", "Media numeros calculo",
+       "Calcular a media dos numeros exige somar os valores e dividir pela quantidade; o calculo preserva unidades.",
+       "O calculo da media depende dos numeros."),
+      ("meta posterior", "astronomia telescopio lente", "Astronomia telescopio lente",
+       "O telescopio usa uma lente para observacao de astronomia. Neste artigo sao apresentados exemplos adicionais.",
+       "Na astronomia o telescopio emprega uma lente."),
+      ("ensino", "professora ana alfabetizacao", "Professora Ana alfabetizacao",
+       "Ela ensina alfabetizacao a alunos com atividades de leitura. A professora Ana usa exemplos cotidianos.",
+       "A professora Ana atua na alfabetizacao.")]
+    for c in casos:
+      checkpoint(c.nome)
+      let boa = Fonte(titulo: c.titulo, trecho: c.fato,
+        url: "https://mesmoexemplo.invalid/verify")
+      let simples = Fonte(titulo: c.titulo.toLowerAscii(), trecho: c.generico,
+        url: "https://mesmoexemplo.invalid/generic")
+      let dedupe = dedupeFontesDominio(@[boa, simples], c.consulta)
+      let leve = escolherFonteLeve(@[boa, simples], c.consulta)
+      check dedupe.len == 1 and dedupe[0].url == boa.url
+      check leve.len == 1 and leve[0].url == boa.url
+      # Valor monetario no ESCOPO ja tinha uma penalidade no master.
+      # Nao cristalizar esse defeito anterior como requisito nesta correcao.
+      if c.nome != "orcamento":
+        let outra = Fonte(titulo: simples.titulo, trecho: simples.trecho,
+          url: "https://outroexemplo.invalid/generic")
+        let doc = prePreencherEscopo("ESCOPO / CENA\n- <itens>\n",
+          @[boa, outra], c.consulta)
+        check doc.find("/verify") >= 0 and doc.find("/generic") >= 0 and
+          doc.find("/verify") < doc.find("/generic")
+
+  test "ciclo222 restrito: abstencao com pagina e intencao ambiguas":
+    type Caso = tuple[consulta, titulo, fato, url, generico: string]
+    let casos: seq[Caso] = @[
+      ("jardinagem solo rega", "Tudo para jardinagem solo rega",
+       "A rega na jardinagem mantem o solo umido sem encharcar e permite o crescimento das raizes.",
+       "https://mesmoexemplo.invalid/verify", "Jardinagem solo rega: orientacoes gerais."),
+      ("jardinagem solo poda", "Jardinagem solo poda",
+       "Tudo para jardinagem: regue o solo, remova folhas, pode galhos conforme a poda.",
+       "https://mesmoexemplo.invalid/verify", "Jardinagem solo poda: orientacoes gerais."),
+      ("kit jardinagem ferramenta", "Kit jardinagem ferramenta",
+       "Tudo para jardinagem: tesouras, pas, ferramentas e acessorios incluidos no kit.",
+       "https://mesmoexemplo.invalid/produto/kit", "Kit jardinagem ferramenta: orientacoes gerais."),
+      ("comprar torno madeira", "Comprar torno madeira",
+       "Tudo para torno de madeira: bancadas, placas, formoes e acessorios em estoque.",
+       "https://mesmoexemplo.invalid/collections/torno", "Comprar torno madeira: orientacoes gerais."),
+      ("acessibilidade contraste texto", "Acessibilidade contraste texto",
+       "O documento fornece informacoes sobre acessibilidade: o contraste do texto usa razao de 4,5 no exemplo.",
+       "https://mesmoexemplo.invalid/verify", "Acessibilidade contraste texto: orientacoes gerais."),
+      ("acessibilidade contraste texto", "Acessibilidade contraste texto",
+       "O documento fornece os limites de contraste do texto: fundo escuro requer fonte clara para acessibilidade.",
+       "https://mesmoexemplo.invalid/verify", "Acessibilidade contraste texto: orientacoes gerais."),
+      ("acessibilidade contraste texto", "Acessibilidade contraste texto",
+       "O documento fornece informacoes sobre acessibilidade: fundo escuro requer texto claro para contraste.",
+       "https://mesmoexemplo.invalid/verify", "Acessibilidade contraste texto: orientacoes gerais."),
+      ("manual apicultura colmeia", "Manual apicultura colmeia",
+       "O documento fornece informacoes sobre apicultura e colmeia, com instrucoes de manejo no manual.",
+       "https://mesmoexemplo.invalid/doc", "Manual apicultura colmeia: orientacoes gerais."),
+      ("fotografia configuracao camera", "Fotografia configuracao camera",
+       "Tudo para fotografia: configure a camera, conecte acessorios, ajuste a configuracao para a luz.",
+       "https://mesmoexemplo.invalid/product/setup", "Fotografia configuracao camera: orientacoes gerais.")]
+    for c in casos:
+      checkpoint(c.consulta)
+      let boa = Fonte(titulo: c.titulo, trecho: c.fato, url: c.url)
+      let simples = Fonte(titulo: c.titulo.toLowerAscii(), trecho: c.generico,
+        url: "https://mesmoexemplo.invalid/generic")
+      let dedupe = dedupeFontesDominio(@[boa, simples], c.consulta)
+      let leve = escolherFonteLeve(@[boa, simples], c.consulta)
+      check dedupe.len == 1 and dedupe[0].url == c.url
+      check leve.len == 1 and leve[0].url == c.url
+    let boa = Fonte(titulo: "Comparacao de numeros",
+      trecho: "A > B > C demonstra uma comparacao de tres valores na ordem decrescente.",
+      url: "https://mesmoexemplo.invalid/verify")
+    let simples = Fonte(titulo: boa.titulo, trecho: "A comparacao de numeros.",
+      url: "https://mesmoexemplo.invalid/generic")
+    check dedupeFontesDominio(@[boa, simples])[0].url == boa.url
+
+  test "ciclo222 restrito: catalogo comercial corroborado cede ao fato":
+    type Caso = tuple[consulta, titulo, catalogo, caminho, tituloGuia, fato: string]
+    let casos: seq[Caso] = @[
+      ("tornearia madeira torno formao", "Tornearia madeira torno formao",
+       "Tudo para tornearia de madeira: tornos de bancada, placas, formoes e goivas, compassos e acessorios em estoque.",
+       "collections/tornearia", "Tornearia em madeira para iniciantes",
+       "No torno, o formao corta a madeira em rotacao e a tornearia pede afiar a ferramenta antes"),
+      ("jardinagem vaso barro drenagem", "Jardinagem vaso barro drenagem",
+       "Tudo para jardinagem: vasos de barro, pratos, substratos, acessorios com frete.",
+       "catalogo/jardinagem", "Jardinagem vaso de barro",
+       "O vaso de barro na jardinagem requer drenagem pela abertura inferior para evitar encharcar as raizes.")]
+    for c in casos:
+      checkpoint(c.consulta)
+      let loja = Fonte(titulo: c.titulo, trecho: c.catalogo,
+        url: "https://mesmoexemplo.invalid/" & c.caminho)
+      let guia = Fonte(titulo: c.tituloGuia, trecho: c.fato,
+        url: "https://mesmoexemplo.invalid/guide")
+      let outro = Fonte(titulo: guia.titulo, trecho: guia.trecho,
+        url: "https://outroexemplo.invalid/guide")
+      let dedupe = dedupeFontesDominio(@[loja, guia], c.consulta)
+      let leve = escolherFonteLeve(@[loja, guia], c.consulta)
+      let leveOutro = escolherFonteLeve(@[loja, outro], c.consulta)
+      check dedupe.len == 1 and dedupe[0].url == guia.url
+      check leve.len == 1 and leve[0].url == guia.url
+      check leveOutro.len == 1 and leveOutro[0].url == outro.url
+

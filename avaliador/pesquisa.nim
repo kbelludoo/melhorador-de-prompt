@@ -1992,6 +1992,8 @@ proc fonteEspanholUrl*(f: Fonte): bool =
       inc pt
   es >= 4 and es > 2 * pt
 
+proc penalidadeCatalogoSelecao(f: Fonte, consulta: string): int
+
 proc pontuarFonte(f: Fonte, termos: seq[string],
                   consulta: string): int =
   ## Melhor fonte do dominio: cobertura do assunto, titulo do
@@ -2002,6 +2004,7 @@ proc pontuarFonte(f: Fonte, termos: seq[string],
     min(f.trecho.len, 300) div 25
   if f.ehWikipedia: result += 8
   if f.fonteEspanholUrl: result -= 8
+  result -= f.penalidadeCatalogoSelecao(consulta)
   if consulta.len > 0 and
      mencionaEspecificoTexto(f.trecho, consulta):
     result += 12
@@ -2588,6 +2591,33 @@ proc negaTermoConsulta*(f: Fonte, consulta: string): bool =
     if seqFonte[i - 1] == "sem" and
        seqFonte[i] in toksConsulta:
       return true
+
+proc penalidadeCatalogoSelecao(f: Fonte, consulta: string): int =
+  ## Dedupe/leve remove evidence; require corroborating commercial signals.
+  ## A list heading, morphology, punctuation or product path alone is not
+  ## proof that a source is irrelevant. Master ESCOPO scoring is unchanged.
+  if consulta.len == 0: return 0
+  let caminho = try: parseUri(f.url).path.toLowerAscii().split('/')
+                except CatchableError: @[]
+  if not caminho.anyIt(it in ["collections", "produto", "product",
+                             "catalogo", "catalog"]):
+    return 0
+  let termos = tokensRelevancia(consulta)
+  if termos.anyIt(it in ["comprar", "compra", "preco", "oferta", "loja",
+      "venda", "catalogo", "produto", "kit", "material", "equipamento",
+      "ferramenta", "acessorio", "estoque"]):
+    return 0
+  let fato = fatoDoEscopo(f, consulta)
+  if fato.anyIt(it.isDigit): return 0
+  let selected = Fonte(titulo: f.titulo, url: f.url, trecho: fato)
+  let palavras = tokensRelevancia(fato)
+  let comercial = palavras.anyIt(it in ["estoque", "frete", "oferta",
+    "venda", "compre", "loja", "catalogo", "parcelado"])
+  if comercial and selected.catalogoTudoPara(consulta) and
+      semAcento(fato).startsWith("tudo para ") and
+      ':' in fato and fato.count(',') >= 2:
+    return 16 # same conservative weight already used by master ESCOPO
+  0
 
 proc prePreencherEscopo*(documento: string, fontes: seq[Fonte],
                          consulta = ""): string =
