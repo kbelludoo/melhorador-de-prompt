@@ -3788,16 +3788,21 @@ CORTE / NAO-OBJETIVOS
   test "ciclo170: boilerplate social nao abre ESCOPO":
     let social = Fonte(
       titulo: "Marmita fitness barata",
-      url: "https://exemplo.invalid/marmita-social",
+      url: "https://socialexemplo.invalid/marmita-social",
       trecho: "157 Followers, 50 Following, 66 Posts - " &
               "marmita fitness barata no instagram")
     let focada = Fonte(
       titulo: "Marmita fitness barata da semana",
-      url: "https://exemplo.invalid/marmita-focada",
+      url: "https://focadaexemplo.invalid/marmita-focada",
       trecho: "marmita fitness barata com frango e legumes")
     let doc = prePreencherEscopo(
       "ESCOPO / CENA\n- <itens>\n", @[social, focada],
       "marmita fitness barata")
+    # Dominios distintos (ciclo 222): com o mesmo
+    # dominio o dedupe descartava uma e o check
+    # passava no vazio (-1 < posicao).
+    check doc.find("marmita-focada") >= 0
+    check doc.find("marmita-social") >= 0
     check doc.find("marmita-focada") <
           doc.find("marmita-social")
 
@@ -4871,6 +4876,790 @@ CORTE / NAO-OBJETIVOS
     check escopo.find("Tudo para") < 0 or
           escopo.find("afiar a ferramenta") <
             escopo.find("Tudo para")
+
+  test "ciclo222: leve e dedupe usam penalidade do ESCOPO":
+    # Penalidade do tipo da pagina vivia so na
+    # cobertura do ESCOPO: o rigor leve e o dedupe
+    # por dominio (pontuarFonte) escolhiam o
+    # catalogo/meta de titulo cobrindo o pedido
+    # inteiro, que o ESCOPO ja rebaixava.
+    let loja = Fonte(
+      titulo: "Tornearia madeira torno formao",
+      url: "https://lojaexemplo.invalid/tornearia",
+      trecho: "Tudo para tornearia de madeira: " &
+              "tornos de bancada, placas, formoes " &
+              "e goivas, compassos e acessorios")
+    let guia = Fonte(
+      titulo: "Tornearia em madeira para iniciantes",
+      url: "https://guiaexemplo.invalid/tornearia",
+      trecho: "No torno, o formao corta a madeira " &
+              "em rotacao e a tornearia pede " &
+              "afiar a ferramenta antes")
+    check escolherFonteLeve(@[loja, guia],
+      "tornearia madeira torno formao")[0].url ==
+      guia.url
+    let doc = Fonte(
+      titulo: "Apicultura colmeia mel abelhas",
+      url: "https://mesmoexemplo.invalid/doc",
+      trecho: "O documento fornece informacoes " &
+              "sobre como iniciar e gerir uma " &
+              "apicultura, incluindo colmeia, " &
+              "colheita de mel e abelhas")
+    let guiaApi = Fonte(
+      titulo: "Apicultura para iniciantes colmeia",
+      url: "https://mesmoexemplo.invalid/guia",
+      trecho: "A colmeia de abelhas pede inspecao " &
+              "regular e colheita de mel na " &
+              "epoca certa da apicultura")
+    check dedupeFontesDominio(@[doc, guiaApi],
+      "apicultura colmeia mel abelhas")[0].url ==
+      guiaApi.url
+    check loja.penalidadeTipoPagina(
+      "tornearia madeira torno formao") >= 16
+    check guia.penalidadeTipoPagina(
+      "tornearia madeira torno formao") == 0
+
+  test "ciclo223: meta-pagina demonstrativo nao abre":
+    let meta = Fonte(
+      titulo: "Skate rolamento limpeza lubrificacao",
+      url: "https://metaexemplo.invalid/skate",
+      trecho: "Este e um guia de reparo simples " &
+              "para restaurar rolamentos de skate " &
+              "antigos, com limpeza e lubrificacao")
+    let guia = Fonte(
+      titulo: "Skate rolamento limpeza",
+      url: "https://guiaexemplo.invalid/skate",
+      trecho: "A limpeza do rolamento de skate " &
+              "pede solvente e a lubrificacao com " &
+              "oleo fino depois de secar as esferas")
+    check meta.metaPaginaDemonstrativo(
+      "skate rolamento limpeza lubrificacao")
+    check not guia.metaPaginaDemonstrativo(
+      "skate rolamento limpeza lubrificacao")
+    # Quem pede o tipo mantem a fonte.
+    check not meta.metaPaginaDemonstrativo(
+      "guia skate rolamento limpeza")
+    let escopo = prePreencherEscopo(
+      "ESCOPO / CENA\n- <itens>\n", @[meta, guia],
+      "skate rolamento limpeza lubrificacao")
+    check escopo.find("oleo fino") >= 0
+    check escopo.find("Este e um guia") < 0 or
+          escopo.find("oleo fino") <
+            escopo.find("Este e um guia")
+
+  test "ciclo224: fato convite nao abre ESCOPO":
+    let convite = Fonte(
+      titulo: "Pintura aquarela papel pigmento aguada",
+      url: "https://conviteexemplo.invalid/aquarela",
+      trecho: "Voce quer pintar aquarela no papel " &
+              "com pigmento em aguada e ampliar " &
+              "suas habilidades?")
+    let guia = Fonte(
+      titulo: "Pintura aquarela papel",
+      url: "https://guiaexemplo.invalid/aquarela",
+      trecho: "A aguada de aquarela no papel pede " &
+              "pigmento diluido e a pintura seca " &
+              "entre camadas")
+    check convite.fatoConvite(
+      "pintura aquarela papel pigmento aguada")
+    check not guia.fatoConvite(
+      "pintura aquarela papel pigmento aguada")
+    check not convite.fatoConvite(
+      "quiz pintura aquarela papel")
+    let escopo = prePreencherEscopo(
+      "ESCOPO / CENA\n- <itens>\n", @[convite, guia],
+      "pintura aquarela papel pigmento aguada")
+    check escopo.find("seca entre camadas") >= 0
+    check escopo.find("Voce quer") < 0 or
+          escopo.find("seca entre camadas") <
+            escopo.find("Voce quer")
+
+  test "ciclo225: fato institucional nao abre ESCOPO":
+    let empresa = Fonte(
+      titulo: "Ferreiro forja lamina tempera aco",
+      url: "https://empresaexemplo.invalid/ferreiro",
+      trecho: "Mantendo viva a tradicao, somos a " &
+              "Ferreiro Artesao, dedicada a criacao " &
+              "das mais finas facas e laminas de aco")
+    let guia = Fonte(
+      titulo: "Ferreiro forja lamina",
+      url: "https://guiaexemplo.invalid/ferreiro",
+      trecho: "Na forja, o ferreiro aquece o aco " &
+              "da lamina e a tempera em oleo define " &
+              "a dureza do fio")
+    check empresa.fatoInstitucional(
+      "ferreiro forja lamina tempera aco")
+    check not guia.fatoInstitucional(
+      "ferreiro forja lamina tempera aco")
+    check not empresa.fatoInstitucional(
+      "empresa ferreiro forja lamina")
+    let escopo = prePreencherEscopo(
+      "ESCOPO / CENA\n- <itens>\n", @[empresa, guia],
+      "ferreiro forja lamina tempera aco")
+    check escopo.find("tempera em oleo") >= 0
+    check escopo.find("somos a") < 0 or
+          escopo.find("tempera em oleo") <
+            escopo.find("somos a")
+
+  test "ciclo226: preco monetario peso de vitrine":
+    let curso = Fonte(
+      titulo: "Tecelagem tear manual urdume trama",
+      url: "https://cursoexemplo.invalid/tecelagem",
+      trecho: "Historia da tecelagem, tipos de " &
+              "teares, urdume e trama, montagem " &
+              "do tear, fios e cores. " &
+              "Certificado: R$ 4,90")
+    let guia = Fonte(
+      titulo: "Tecelagem tear manual",
+      url: "https://guiaexemplo.invalid/tecelagem",
+      trecho: "No tear manual, o urdume fica " &
+              "esticado e a trama da tecelagem " &
+              "passa entre os fios a cada carreira")
+    check curso.temPrecoMonetario
+    check not guia.temPrecoMonetario
+    let escopo = prePreencherEscopo(
+      "ESCOPO / CENA\n- <itens>\n", @[curso, guia],
+      "tecelagem tear manual urdume trama")
+    check escopo.find("a cada carreira") >= 0
+    check escopo.find("Certificado") < 0 or
+          escopo.find("a cada carreira") <
+            escopo.find("Certificado")
+
+  test "ciclo227: imperativo sem voce nao abre ESCOPO":
+    # Regua 8: ordem ao leitor sem voce/? abria.
+    check textoImperativo(
+      "Aprenda tecnicas de manejo da colmeia " &
+      "Langstroth para a saude da colonia",
+      "apicultura caixa langstroth manejo")
+    check textoImperativo(
+      "Calcule o novo tempo de exposicao com " &
+      "filtros ND para longa exposicao",
+      "fotografia longa exposicao filtro nd")
+    check textoImperativo(
+      "Aprenda como usar soda caustica com " &
+      "seguranca na saboaria artesanal",
+      "saboaria artesanal saponificacao soda")
+    check textoImperativo(
+      "Aprenda perspectiva com um ponto de fuga " &
+      "passo a passo",
+      "desenho perspectiva ponto fuga")
+    check textoImperativo(
+      "Siga o passo a passo da poda da roseira",
+      "jardinagem poda roseira inverno")
+    check textoImperativo(
+      "Nao perca as dicas de manejo da colmeia",
+      "apicultura caixa langstroth manejo")
+    # Declarativo nao e imperativo: artigo/prep
+    # inicial, nome + de/do/da, sufixo -ia.
+    check not textoImperativo(
+      "A trama passa entre os fios do urdume " &
+      "a cada carreira do tear",
+      "tecelagem tear manual urdume trama")
+    check not textoImperativo(
+      "Historia da tecelagem, tipos de teares, " &
+      "urdume e trama, montagem do tear",
+      "tecelagem tear manual urdume trama")
+    check not textoImperativo(
+      "No tear manual, o urdume fica esticado " &
+      "e a trama passa entre os fios",
+      "tecelagem tear manual urdume trama")
+    check not textoImperativo(
+      "As medidas da caixa Langstroth seguem " &
+      "um padrao internacional de manejo",
+      "apicultura caixa langstroth manejo")
+    # Quem pede o verbo mantem a fonte.
+    check not textoImperativo(
+      "Aprenda tecnicas de manejo da colmeia",
+      "aprenda apicultura langstroth")
+    let convite = Fonte(
+      titulo: "Apicultura caixa langstroth manejo",
+      url: "https://conviteexemplo.invalid/api",
+      trecho: "Aprenda tecnicas de manejo da " &
+              "colmeia Langstroth para a saude " &
+              "da colonia e rendimento de mel")
+    let guia = Fonte(
+      titulo: "Apicultura caixa langstroth",
+      url: "https://guiaexemplo.invalid/api",
+      trecho: "As medidas da caixa Langstroth " &
+              "seguem um padrao internacional e " &
+              "o manejo da apicultura pede " &
+              "inspecao dos quadros")
+    check convite.fatoConvite(
+      "apicultura caixa langstroth manejo")
+    check not guia.fatoConvite(
+      "apicultura caixa langstroth manejo")
+    let escopo = prePreencherEscopo(
+      "ESCOPO / CENA\n- <itens>\n", @[convite, guia],
+      "apicultura caixa langstroth manejo")
+    check escopo.find("padrao internacional") >= 0
+    check escopo.find("Aprenda tecnicas") < 0 or
+          escopo.find("padrao internacional") <
+            escopo.find("Aprenda tecnicas")
+
+  test "ciclo228: imperativo encadeado e instrucao":
+    # Guia de receita (ciclo 207) nao e convite:
+    # 2+ clausulas imperativas = passo a passo.
+    check not textoImperativo(
+      "Derreta a cera de soja, adicione a " &
+      "essencia aromatica e despeje no pote " &
+      "com o pavio centrado para fazer a vela",
+      "vela aromatica cera soja")
+    check not textoImperativo(
+      "Misture a farinha com o fermento e " &
+      "asse o bolo em forno medio",
+      "bolo fermento forno")
+    # Imperativo depois de fato declarativo nao
+    # penaliza (so a 1a frase conta).
+    check not textoImperativo(
+      "As medidas da caixa Langstroth seguem " &
+      "um padrao internacional. Ao comprar, " &
+      "confira se os quadros servem nas caixas",
+      "apicultura caixa langstroth manejo")
+    # Convite unico segue convite, mesmo com
+    # enumeracao depois da virgula.
+    check textoImperativo(
+      "Conheca a saponificacao, os oleos e " &
+      "acidos graxos, os metodos de fabricacao",
+      "saboaria artesanal saponificacao soda")
+
+  test "ciclo229: pagina de curso nao abre ESCOPO":
+    let curso = Fonte(
+      titulo: "Curso de Tear manual e tecelagem " &
+              "artesanal online gratis",
+      url: "https://cursoexemplo.invalid/cursos/" &
+           "tear-manual-e-tecelagem",
+      trecho: "Historia da tecelagem, tipos de " &
+              "teares, urdume e trama, montagem " &
+              "do tear, fios e cores, tafeta e " &
+              "outros padroes. Certificado: " &
+              "R$ 4,90")
+    let oficina = Fonte(
+      titulo: "Oficina de Encadernacao Artesanal",
+      url: "https://oficinaexemplo.invalid/enc",
+      trecho: "O curso contempla a confeccao de " &
+              "um caderno de lombada aparente, " &
+              "com a costura copta de agulhas " &
+              "pareadas na encadernacao artesanal")
+    let guia = Fonte(
+      titulo: "Tecelagem tear manual",
+      url: "https://guiaexemplo.invalid/tecelagem",
+      trecho: "No tear manual, o urdume fica " &
+              "esticado e a trama da tecelagem " &
+              "passa entre os fios a cada carreira")
+    check curso.paginaCurso(
+      "tecelagem tear manual urdume trama")
+    check oficina.paginaCurso(
+      "encadernacao artesanal costura copta")
+    check not guia.paginaCurso(
+      "tecelagem tear manual urdume trama")
+    # Quem pede curso mantem a fonte.
+    check not curso.paginaCurso(
+      "curso tecelagem tear manual")
+    let escopo = prePreencherEscopo(
+      "ESCOPO / CENA\n- <itens>\n", @[curso, guia],
+      "tecelagem tear manual urdume trama")
+    check escopo.find("a cada carreira") >= 0
+    check escopo.find("Certificado") < 0 or
+          escopo.find("a cada carreira") <
+            escopo.find("Certificado")
+
+  test "ciclo230: boilerplate de loja nao abre ESCOPO":
+    let loja = Fonte(
+      titulo: "Grafico de Bordado Ponto Cruz",
+      url: "https://lojaexemplo.invalid/bordado",
+      trecho: "Grafico de bordado ponto cruz. " &
+              "Pular para o conteudo. Quando os " &
+              "resultados de preenchimento " &
+              "automatico estiverem disponiveis, " &
+              "use as setas para conferir")
+    let guia = Fonte(
+      titulo: "Bordado ponto cruz grafico",
+      url: "https://guiaexemplo.invalid/bordado",
+      trecho: "O grafico de ponto cruz marca " &
+              "cada casa do tecido e o bordado " &
+              "segue a contagem dos fios")
+    check loja.boilerplateNavegacao(
+      "bordado ponto cruz grafico")
+    check not guia.boilerplateNavegacao(
+      "bordado ponto cruz grafico")
+    let escopo = prePreencherEscopo(
+      "ESCOPO / CENA\n- <itens>\n", @[loja, guia],
+      "bordado ponto cruz grafico")
+    check escopo.find("contagem dos fios") >= 0
+    check escopo.find("Pular para") < 0 or
+          escopo.find("contagem dos fios") <
+            escopo.find("Pular para")
+
+  test "ciclo231: meta terceira pessoa nao abre":
+    let meta = Fonte(
+      titulo: "Violao dedilhado arpejo cordas",
+      url: "https://metaexemplo.invalid/violao",
+      trecho: "Ele explica como conhecer os " &
+              "dedos da mao direita e as cordas " &
+              "do violao, e ensina exercicios " &
+              "ritmicos de dedilhado em tempos")
+    let guia = Fonte(
+      titulo: "Violao dedilhado arpejo",
+      url: "https://guiaexemplo.invalid/violao",
+      trecho: "A maneira correta de atacar as " &
+              "cordas com os dedos no arpejo do " &
+              "violao usa todas as articulacoes " &
+              "no dedilhado")
+    let fato = Fonte(
+      titulo: "Maquina overloque costura tecido",
+      url: "https://guiaexemplo.invalid/overloque",
+      trecho: "Ela usa de 2 a 5 linhas " &
+              "simultaneamente para criar um " &
+              "ponto que envolve a borda do tecido")
+    check meta.metaTerceiraPessoa(
+      "violao dedilhado arpejo cordas")
+    check not guia.metaTerceiraPessoa(
+      "violao dedilhado arpejo cordas")
+    # "Ela usa" e fato, nao meta.
+    check not fato.metaTerceiraPessoa(
+      "costura maquina overloque tecido")
+    let escopo = prePreencherEscopo(
+      "ESCOPO / CENA\n- <itens>\n", @[meta, guia],
+      "violao dedilhado arpejo cordas")
+    check escopo.find("articulacoes") >= 0
+    check escopo.find("Ele explica") < 0 or
+          escopo.find("articulacoes") <
+            escopo.find("Ele explica")
+
+  test "ciclo232: ementa em infinitivo nao abre":
+    let ementa = Fonte(
+      titulo: "Marcenaria encaixe rabo andorinha",
+      url: "https://ementaexemplo.invalid/marc",
+      trecho: "Tracar, cortar e ajustar um " &
+              "rabo de andorinha simples para " &
+              "unir os cantos de uma caixa ou " &
+              "gaveta na marcenaria")
+    let guia = Fonte(
+      titulo: "Marcenaria encaixe rabo andorinha",
+      url: "https://guiaexemplo.invalid/marc",
+      trecho: "O encaixe em rabo de andorinha " &
+              "resiste a tracao porque as caudas " &
+              "travam nas cavas da marcenaria")
+    check ementa.fatoInfinitivo(
+      "marcenaria encaixe rabo andorinha")
+    check not guia.fatoInfinitivo(
+      "marcenaria encaixe rabo andorinha")
+    # Quem pede o verbo mantem a fonte.
+    check not ementa.fatoInfinitivo(
+      "tracar marcenaria encaixe")
+    let escopo = prePreencherEscopo(
+      "ESCOPO / CENA\n- <itens>\n",
+      @[ementa, guia],
+      "marcenaria encaixe rabo andorinha")
+    check escopo.find("travam nas cavas") >= 0
+    check escopo.find("Tracar, cortar") < 0 or
+          escopo.find("travam nas cavas") <
+            escopo.find("Tracar, cortar")
+
+  test "ciclo233: imperativo com numero e convite":
+    check textoImperativo(
+      "Conheca 7 tecnicas de encaixe em " &
+      "marcenaria, do encaixe de topo ao " &
+      "rabo de andorinha",
+      "marcenaria encaixe rabo andorinha")
+    check textoImperativo(
+      "Descubra 5 dicas de poda da roseira " &
+      "no inverno",
+      "jardinagem poda roseira inverno")
+    # Declarativo com numero nao e imperativo.
+    check not textoImperativo(
+      "O encaixe em rabo de andorinha usa " &
+      "7 graus de inclinacao nas caudas",
+      "marcenaria encaixe rabo andorinha")
+
+  test "ciclo234: fato que menciona video nao abre":
+    let video = Fonte(
+      titulo: "Encadernacao Artesanal Costura Copta",
+      url: "https://videoexemplo.invalid/enc",
+      trecho: "No video de hoje mostro " &
+              "detalhadamente como fazer a " &
+              "costura copta no caderno artesanal " &
+              "de encadernacao")
+    let guia = Fonte(
+      titulo: "Encadernacao artesanal costura copta",
+      url: "https://guiaexemplo.invalid/enc",
+      trecho: "A costura copta liga os cadernos " &
+              "pela lombada aparente e a " &
+              "encadernacao artesanal dispensa " &
+              "cola na estrutura")
+    check video.fatoVideo(
+      "encadernacao artesanal costura copta")
+    check not guia.fatoVideo(
+      "encadernacao artesanal costura copta")
+    # Quem pede video mantem a fonte.
+    check not video.fatoVideo(
+      "video encadernacao costura copta")
+    let escopo = prePreencherEscopo(
+      "ESCOPO / CENA\n- <itens>\n", @[video, guia],
+      "encadernacao artesanal costura copta")
+    check escopo.find("dispensa cola") >= 0
+    check escopo.find("No video de hoje") < 0 or
+          escopo.find("dispensa cola") <
+            escopo.find("No video de hoje")
+
+  test "ciclo235: peso meta vence cobertura maior":
+    # Regua 8: convite cobrindo 4 termos vencia
+    # guia declarativo cobrindo 2 com peso 16.
+    let convite = Fonte(
+      titulo: "Como a Colmeia Langstroth e " &
+              "gerenciada",
+      url: "https://conviteexemplo.invalid/api",
+      trecho: "Aprenda tecnicas de manejo da " &
+              "colmeia Langstroth para a saude " &
+              "da colonia e rendimento de mel. " &
+              "Descubra a manipulacao de caixas " &
+              "e quadros para o sucesso da " &
+              "apicultura comercial")
+    let guia = Fonte(
+      titulo: "Caixa de Abelha Langstroth",
+      url: "https://guiaexemplo.invalid/api",
+      trecho: "As medidas da caixa Langstroth " &
+              "seguem um padrao internacional, " &
+              "com pequenas variacoes entre " &
+              "fabricantes e regioes")
+    let escopo = prePreencherEscopo(
+      "ESCOPO / CENA\n- <itens>\n", @[convite, guia],
+      "apicultura caixa langstroth manejo")
+    check escopo.find("padrao internacional") >= 0
+    check escopo.find("Aprenda tecnicas") < 0 or
+          escopo.find("padrao internacional") <
+            escopo.find("Aprenda tecnicas")
+
+  test "ciclo236: imperativo plural e complemento fechado":
+    # Regua 9 (assuntos novos): plural -am,
+    # possessivo/demonstrativo, para+mais e objeto
+    # direto do assunto escapavam do convite.
+    check textoImperativo(
+      "Aprendam a centragem da argila no torno " &
+      "de ceramica com tecnicas simples",
+      "ceramica torno argila centragem")
+    check textoImperativo(
+      "Descubram a solda da alianca de prata " &
+      "na ourivesaria com chama controlada",
+      "ourivesaria prata solda alianca")
+    check textoImperativo(
+      "Transforme sua janela com vitral de " &
+      "vidro colorido, chumbo e solda",
+      "vitral vidro chumbo solda")
+    check textoImperativo(
+      "Guarde esta tecnica de cestaria em vime " &
+      "com trancado firme para cesto",
+      "cestaria vime trancado cesto")
+    check textoImperativo(
+      "Siga para mais tinturaria natural com " &
+      "anil em tecido de algodao",
+      "tinturaria natural anil tecido")
+    check textoImperativo(
+      "Aprenda costura e modelagem com molde " &
+      "de tecido para roupas sob medida",
+      "costura modelagem molde tecido")
+    # Sujeito declarativo nome+adjetivo+de nao e
+    # imperativo invertido: guia bom sem penalidade.
+    check not textoImperativo(
+      "Agulha fina de ponta esferica atravessa " &
+      "a malha sem cortar o fio da costura",
+      "costura modelagem molde tecido")
+    check not textoImperativo(
+      "Lamina fina de aco carbono desliza no " &
+      "couro e o fio da navalha realinha",
+      "afiar navalha couro pedra")
+    check not textoImperativo(
+      "Massa para pao cresce devagar na " &
+      "fermentacao lenta da cozinha",
+      "pao fermentacao levain farinha")
+    let convite = Fonte(
+      titulo: "Ceramica Torno Argila Centragem",
+      url: "https://conviteexemplo.invalid/cer",
+      trecho: "Aprendam a centragem da argila " &
+              "no torno de ceramica com " &
+              "tecnicas simples para pecas")
+    let guia = Fonte(
+      titulo: "Ceramica torno centragem",
+      url: "https://guiaexemplo.invalid/cer",
+      trecho: "Na ceramica, a centragem alinha " &
+              "a argila ao eixo do torno e a " &
+              "peca gira sem oscilar")
+    let escopo = prePreencherEscopo(
+      "ESCOPO / CENA\n- <itens>\n", @[convite, guia],
+      "ceramica torno argila centragem")
+    check escopo.find("sem oscilar") >= 0
+    check escopo.find("Aprendam") < 0 or
+          escopo.find("sem oscilar") <
+            escopo.find("Aprendam")
+
+  test "ciclo237: meta em 1a pessoa nao abre ESCOPO":
+    # Regua 9: autor se apresentando sem pronome
+    # nem palavra video abria o ESCOPO.
+    let meta = Fonte(
+      titulo: "Queijaria Maturacao Queijo Cura",
+      url: "https://metaexemplo.invalid/queijo",
+      trecho: "Mostro a maturacao do queijo na " &
+              "queijaria, a cura em camara fria " &
+              "e o ponto da casca")
+    let autor = Fonte(
+      titulo: "Tipografia Prensa Tipo Movel",
+      url: "https://autorexemplo.invalid/tipo",
+      trecho: "O autor explica a tipografia de " &
+              "prensa com tipo movel, composicao " &
+              "e impressao em papel")
+    let guia = Fonte(
+      titulo: "Maturacao de queijo",
+      url: "https://guiaexemplo.invalid/queijo",
+      trecho: "A maturacao perde umidade aos " &
+              "poucos e a casca do queijo " &
+              "protege a massa durante a cura")
+    let sujeito = Fonte(
+      titulo: "Ceramica torno argila",
+      url: "https://guiaexemplo.invalid/torno",
+      trecho: "Torno eletrico de ceramica gira " &
+              "a argila e a centragem alinha " &
+              "a peca ao eixo")
+    check meta.metaPrimeiraPessoa(
+      "queijaria maturacao queijo cura")
+    check autor.metaPrimeiraPessoa(
+      "tipografia prensa tipo movel")
+    check not guia.metaPrimeiraPessoa(
+      "queijaria maturacao queijo cura")
+    check not sujeito.metaPrimeiraPessoa(
+      "ceramica torno argila centragem")
+    # Quem pede o autor mantem a fonte.
+    check not autor.metaPrimeiraPessoa(
+      "autor tipografia prensa tipo")
+    let escopo = prePreencherEscopo(
+      "ESCOPO / CENA\n- <itens>\n", @[meta, guia],
+      "queijaria maturacao queijo cura")
+    check escopo.find("perde umidade") >= 0
+    check escopo.find("Mostro a") < 0 or
+          escopo.find("perde umidade") <
+            escopo.find("Mostro a")
+
+  test "ciclo238: ementa em gerundio nao abre ESCOPO":
+    # Regua 9: objetivos em gerundio e modulo
+    # numerado abriam o ESCOPO.
+    let ementa = Fonte(
+      titulo: "Vidro Soprado Forno Cana",
+      url: "https://ementaexemplo.invalid/vidro",
+      trecho: "Aquecendo a cana no forno, " &
+              "coletando o vidro soprado e " &
+              "moldando a peca no banco")
+    let modulo = Fonte(
+      titulo: "Astronomia Telescopio Montagem",
+      url: "https://moduloexemplo.invalid/astro",
+      trecho: "Modulo 1: telescopio e montagem. " &
+              "Modulo 2: alinhamento polar e " &
+              "astronomia observacional")
+    let guia = Fonte(
+      titulo: "Vidro soprado",
+      url: "https://guiaexemplo.invalid/vidro",
+      trecho: "A cana coleta vidro fundido do " &
+              "forno e o sopro expande a bolha " &
+              "ate a parede afinar")
+    let participio = Fonte(
+      titulo: "Vidro soprado forno",
+      url: "https://guiaexemplo.invalid/vidro2",
+      trecho: "Aquecendo a cana no forno, o " &
+              "vidro amolece e a bolha expande " &
+              "com o sopro continuo")
+    check ementa.fatoEmenta(
+      "vidro soprado forno cana")
+    check modulo.fatoEmenta(
+      "astronomia telescopio montagem alinhamento")
+    check not guia.fatoEmenta(
+      "vidro soprado forno cana")
+    check not participio.fatoEmenta(
+      "vidro soprado forno cana")
+    # Quem pede modulo mantem a fonte.
+    check not modulo.fatoEmenta(
+      "modulo astronomia telescopio")
+    let escopo = prePreencherEscopo(
+      "ESCOPO / CENA\n- <itens>\n", @[ementa, guia],
+      "vidro soprado forno cana")
+    check escopo.find("expande a bolha") >= 0
+    check escopo.find("Aquecendo a cana") < 0 or
+          escopo.find("expande a bolha") <
+            escopo.find("Aquecendo a cana")
+
+  test "ciclo239: produto em caixa alta nao abre":
+    # Regua 9: anuncio gritando palavra-chave,
+    # sem preco nem caminho de produto, abria.
+    let anuncio = Fonte(
+      titulo: "KIT ESCALADA CORDA MOSQUETAO " &
+              "CADEIRINHA COMPLETO",
+      url: "https://anuncioexemplo.invalid/esc",
+      trecho: "Kit escalada corda mosquetao " &
+              "cadeirinha produto novo lacrado " &
+              "envio imediato para todo Brasil")
+    let guia = Fonte(
+      titulo: "Corda de escalada",
+      url: "https://guiaexemplo.invalid/esc",
+      trecho: "A corda dinamica absorve a queda " &
+              "na escalada e o mosquetao trava " &
+              "na cadeirinha pelo anel ventral")
+    let sigla = Fonte(
+      titulo: "Drone FPV bateria e helice",
+      url: "https://guiaexemplo.invalid/fpv",
+      trecho: "A helice gera empuxo no drone " &
+              "fpv e a bateria limita o tempo " &
+              "de voo pela descarga")
+    check anuncio.tituloCaixaAlta(
+      "escalada corda mosquetao cadeirinha")
+    check not guia.tituloCaixaAlta(
+      "escalada corda mosquetao cadeirinha")
+    check not sigla.tituloCaixaAlta(
+      "drone fpv bateria helice")
+    let escopo = prePreencherEscopo(
+      "ESCOPO / CENA\n- <itens>\n", @[anuncio, guia],
+      "escalada corda mosquetao cadeirinha")
+    check escopo.find("absorve a queda") >= 0
+    check escopo.find("produto novo lacrado") < 0 or
+          escopo.find("absorve a queda") <
+            escopo.find("produto novo lacrado")
+
+  test "ciclo240: boilerplate de loja nao abre":
+    # Regua 9: condicao de venda sem preco e
+    # interface de leitura abriam o ESCOPO.
+    let loja = Fonte(
+      titulo: "Sapataria Couro Sola Costura",
+      url: "https://lojaexemplo.invalid/sap",
+      trecho: "Sapato de couro com sola " &
+              "costurada da sapataria, frete " &
+              "gratis para todo o Brasil e " &
+              "troca facil")
+    let leitura = Fonte(
+      titulo: "Kombucha Fermentacao Cha Scoby",
+      url: "https://leituraexemplo.invalid/kom",
+      trecho: "Inicio > Bebidas > Kombucha " &
+              "fermentacao cha scoby. Tempo de " &
+              "leitura: 6 minutos")
+    let guia = Fonte(
+      titulo: "Sapataria couro sola",
+      url: "https://guiaexemplo.invalid/sap",
+      trecho: "Na sapataria, a costura " &
+              "atravessa a sola e o couro do " &
+              "cabedal, o que permite trocar " &
+              "a sola gasta")
+    check loja.boilerplateLojaLeitura(
+      "sapataria couro sola costura")
+    check leitura.boilerplateLojaLeitura(
+      "kombucha fermentacao cha scoby")
+    check not guia.boilerplateLojaLeitura(
+      "sapataria couro sola costura")
+    # Quem pede frete mantem a fonte.
+    check not loja.boilerplateLojaLeitura(
+      "frete sapataria couro sola")
+    let escopo = prePreencherEscopo(
+      "ESCOPO / CENA\n- <itens>\n", @[loja, guia],
+      "sapataria couro sola costura")
+    check escopo.find("trocar a sola gasta") >= 0
+    check escopo.find("frete gratis") < 0 or
+          escopo.find("trocar a sola gasta") <
+            escopo.find("frete gratis")
+
+  test "ciclo241: institucional em -mos nao abre":
+    # Regua 9: empresa se apresentando sem somos.
+    let empresa = Fonte(
+      titulo: "Funilaria Lata Martelo Repuxo",
+      url: "https://empresaexemplo.invalid/fun",
+      trecho: "Trabalhamos com funilaria de " &
+              "lata, martelo e repuxo para " &
+              "carros antigos e restauracao")
+    let guia = Fonte(
+      titulo: "Funilaria de lata",
+      url: "https://guiaexemplo.invalid/fun",
+      trecho: "O martelo de funilaria estica a " &
+              "lata aos poucos e o repuxo " &
+              "levanta o amassado sem rasgar")
+    let receita = Fonte(
+      titulo: "Bolo fermento forno",
+      url: "https://guiaexemplo.invalid/bolo",
+      trecho: "Misturamos a farinha com o " &
+              "fermento e assamos o bolo em " &
+              "forno medio ate dourar")
+    check empresa.fatoInstitucional(
+      "funilaria lata martelo repuxo")
+    check not guia.fatoInstitucional(
+      "funilaria lata martelo repuxo")
+    check not receita.fatoInstitucional(
+      "bolo fermento forno farinha")
+    check not empresa.fatoInstitucional(
+      "empresa funilaria lata martelo")
+    let escopo = prePreencherEscopo(
+      "ESCOPO / CENA\n- <itens>\n", @[empresa, guia],
+      "funilaria lata martelo repuxo")
+    check escopo.find("sem rasgar") >= 0
+    check escopo.find("Trabalhamos") < 0 or
+          escopo.find("sem rasgar") <
+            escopo.find("Trabalhamos")
+
+  test "ciclo242: pergunta e transacao nao abrem":
+    # Regua 9: convite sem ?, forum, anuncio,
+    # vaga e evento abriam o ESCOPO.
+    let convite = Fonte(
+      titulo: "Papel Marmorizado Tinta Agua",
+      url: "https://conviteexemplo.invalid/papel",
+      trecho: "Quer fazer papel marmorizado " &
+              "com tinta flutuando na agua e " &
+              "padroes unicos em cada folha")
+    let anuncio = Fonte(
+      titulo: "Impressao Resina Cura Camada",
+      url: "https://anuncioexemplo.invalid/res",
+      trecho: "Vendo impressora de resina com " &
+              "cura por camada, pouco uso, " &
+              "retirar no local")
+    let guia = Fonte(
+      titulo: "Papel marmorizado",
+      url: "https://guiaexemplo.invalid/papel",
+      trecho: "A tinta flutua sobre a agua " &
+              "espessada e o papel recolhe o " &
+              "desenho ao tocar a superficie")
+    check convite.fatoPerguntaTransacao(
+      "papel marmorizado tinta agua")
+    check anuncio.fatoPerguntaTransacao(
+      "impressao resina cura camada")
+    check not guia.fatoPerguntaTransacao(
+      "papel marmorizado tinta agua")
+    check not convite.fatoPerguntaTransacao(
+      "pergunta papel marmorizado tinta")
+    let escopo = prePreencherEscopo(
+      "ESCOPO / CENA\n- <itens>\n", @[convite, guia],
+      "papel marmorizado tinta agua")
+    check escopo.find("agua espessada") >= 0
+    check escopo.find("Quer fazer") < 0 or
+          escopo.find("agua espessada") <
+            escopo.find("Quer fazer")
+
+  test "ciclo243: peso meta vence titulo inteiro":
+    # Regua 9: convite com titulo-palavra-chave
+    # inteiro vencia guia de titulo curto com
+    # peso 24, cobrindo os mesmos termos.
+    let convite = Fonte(
+      titulo: "Hidromel Mel Fermentacao Levedura",
+      url: "https://conviteexemplo.invalid/hid",
+      trecho: "Aprenda hidromel com mel, " &
+              "fermentacao e levedura em " &
+              "garrafao de vidro na cozinha")
+    let guia = Fonte(
+      titulo: "Hidromel",
+      url: "https://guiaexemplo.invalid/hid",
+      trecho: "A levedura fermenta o mel " &
+              "diluido e o hidromel clarifica " &
+              "meses depois da fermentacao")
+    check convite.penalidadeTipoPagina(
+      "hidromel mel fermentacao levedura") == 32
+    check guia.penalidadeTipoPagina(
+      "hidromel mel fermentacao levedura") == 0
+    let escopo = prePreencherEscopo(
+      "ESCOPO / CENA\n- <itens>\n", @[convite, guia],
+      "hidromel mel fermentacao levedura")
+    check escopo.find("clarifica meses") >= 0
+    check escopo.find("Aprenda hidromel") < 0 or
+          escopo.find("clarifica meses") <
+            escopo.find("Aprenda hidromel")
 
 suite "ambiente Windows (cache, UTF-16, rename)":
   test "base do cache por sistema, com separador do sistema":
